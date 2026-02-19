@@ -1,12 +1,30 @@
 {
     "name": "chainlens-web",
     "version": "1.0.0",
-    "description": "Web visualizer for Chain Lens",
+    "description": "Chain Lens Web Visualizer",
     "main": "server.js",
     "scripts": {
-        "start": "node server.js"
+        "start": "node server.js",
+        "dev": "vite",
+        "build": "tsc && vite build",
+        "preview": "vite preview"
     },
     "dependencies": {
-        "express": "^4.18.2"
+        "express": "^4.18.2",
+        "cors": "^2.8.5",
+        "multer": "^1.4.5-lts.1",
+        "react": "^18.2.0",
+        "react-dom": "^18.2.0"
+    },
+    "devDependencies": {
+        "@types/react": "^18.2.15",
+        "@types/react-dom": "^18.2.7",
+        "@vitejs/plugin-react": "^4.0.3",
+        "typescript": "^5.0.2",
+        "vite": "^4.4.5",
+        "@types/node": "^20.4.5",
+        "@types/express": "^4.17.17",
+        "@types/cors": "^2.8.13",
+        "@types/multer": "^1.4.7"
     }
 }
