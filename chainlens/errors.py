@@ -8,3 +8,7 @@ class ChainLensError(Exception):
 class InvalidTransactionError(ChainLensError):
     def __init__(self, message: str):
         super().__init__("INVALID_TX", message)
+
+class InvalidBlockError(ChainLensError):
+    def __init__(self, message: str):
+        super().__init__("INVALID_BLOCK", message)
