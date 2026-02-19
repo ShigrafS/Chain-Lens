@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import TransactionVisualizer from './TransactionVisualizer';
+import TransactionVisualizer from './TransactionVisualizer.tsx';
 
 const TransactionView: React.FC = () => {
     const [rawTx, setRawTx] = useState('');

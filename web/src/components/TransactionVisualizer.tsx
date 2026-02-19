@@ -32,6 +32,7 @@ const TransactionVisualizer: React.FC<Props> = ({ data, embedded = false }) => {
                     {tx.txid}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '15px', marginTop: '10px' }}>
+                    {isCoinbase && <Badge label="Coinbase" color="#6610f2" />}
                     <Badge label={tx.segwit_savings ? "SegWit" : "Legacy"} color="#007bff" />
                     <Badge label={`Fee: ${fee.toLocaleString()} sats`} color="#f7931a" />
                     <Badge label={`${tx.fee_rate_sat_vb} sat/vB`} color="#28a745" />

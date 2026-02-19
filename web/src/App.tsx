@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import './App.css';
 
 // Components
-import Header from './components/Header';
-import ModeSelector from './components/ModeSelector';
-import TransactionView from './components/TransactionView';
-import BlockView from './components/BlockView';
+import Header from './components/Header.tsx';
+import ModeSelector from './components/ModeSelector.tsx';
+import TransactionView from './components/TransactionView.tsx';
+import BlockView from './components/BlockView.tsx';
 
 function App() {
     const [mode, setMode] = useState<'transaction' | 'block'>('transaction');
