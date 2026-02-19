@@ -67,6 +67,18 @@ if [[ "${1:-}" == "--block" ]]; then
 fi
 
 # --- Transaction parsing ---
+if [[ "$1" == "--block" ]]; then
+    # Block mode: cli.sh --block <blk> <rev> <xor>
+    if [[ $# -lt 4 ]]; then
+        error_json "INVALID_ARGS" "Usage: cli.sh --block <blk_file> <rev_file> <xor_file>"
+        echo "Error: Missing block arguments" >&2
+        exit 1
+    fi
+    # Pass through to python
+    python -m chainlens.cli --block "$2" "$3" "$4"
+    exit $?
+fi
+
 # Single-transaction mode
 if [[ $# -lt 1 ]]; then
   error_json "INVALID_ARGS" "Usage: cli.sh <fixture.json> or cli.sh --block <blk> <rev> <xor>"

@@ -1,5 +1,12 @@
 import hashlib
-from typing import Tuple, BinaryIO
+from typing import Tuple, BinaryIO, List
+import struct
+
+__all__ = [
+    'read_varint', 'read_bytes', 'double_sha256', 'bytes_to_hex',
+    'hash160', 'p2pkh_address', 'p2sh_address', 'segwit_address',
+    'OP_CODE_NAMES', 'merkle_root', 'xor_bytes'
+]
 
 def double_sha256(data: bytes) -> bytes:
     """Computes double SHA-256 of the input data."""
@@ -153,4 +160,31 @@ def segwit_address(witness_version: int, witness_program: bytes, network: str = 
     converted = convertbits(witness_program, 8, 5)
     spec = 'bech32m' if witness_version > 0 else 'bech32'
     return bech32_encode(hrp, [witness_version] + converted, spec)
+
+def merkle_root(hashes: List[bytes]) -> str:
+    """Computes Merkle Root from a list of transaction hashes (internal byte order)."""
+    if not hashes:
+        return "00" * 32
+    
+    current_level = hashes
+    
+    while len(current_level) > 1:
+        next_level = []
+        if len(current_level) % 2 != 0:
+            current_level.append(current_level[-1])
+            
+        for i in range(0, len(current_level), 2):
+            left = current_level[i]
+            right = current_level[i+1]
+            # Merkle tree concatenation: H(L || R)
+            next_level.append(double_sha256(left + right))
+        current_level = next_level
+        
+    return current_level[0][::-1].hex()
+
+def xor_bytes(data: bytes, key: bytes) -> bytes:
+    """Cyclic XOR of data with key."""
+    if not key: return data
+    key_len = len(key)
+    return bytes(b ^ key[i % key_len] for i, b in enumerate(data))
 
