@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import TransactionVisualizer from './TransactionVisualizer';
+import TransactionVisualizer from './TransactionVisualizer.tsx';
 
 const BlockView: React.FC = () => {
     const [blkFile, setBlkFile] = useState<File | null>(null);
