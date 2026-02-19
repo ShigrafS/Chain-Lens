@@ -17,4 +17,13 @@ for gz in fixtures/blocks/*.dat.gz; do
   fi
 done
 
+# Install Python dependencies (none currently, but good practice)
+# pip install -r requirements.txt
+
+# Install Node.js dependencies
+if [[ -f "web/package.json" ]]; then
+  echo "Installing web dependencies..."
+  (cd web && npm install)
+fi
+
 echo "Setup complete"

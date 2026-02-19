@@ -66,7 +66,8 @@ if [[ "${1:-}" == "--block" ]]; then
   exit 1
 fi
 
-# --- Single-transaction mode ---
+# --- Transaction parsing ---
+# Single-transaction mode
 if [[ $# -lt 1 ]]; then
   error_json "INVALID_ARGS" "Usage: cli.sh <fixture.json> or cli.sh --block <blk> <rev> <xor>"
   echo "Error: No fixture file provided" >&2
@@ -81,19 +82,7 @@ if [[ ! -f "$FIXTURE" ]]; then
   exit 1
 fi
 
-# Create output directory
 mkdir -p out
 
-# TODO: Implement transaction parsing
-#   1. Read fixture JSON (network, raw_tx, prevouts)
-#   2. Parse raw_tx hex (version, inputs, outputs, witness, locktime)
-#   3. Match prevouts to inputs by (txid, vout)
-#   4. Compute txid, wtxid, fees, weight, vbytes
-#   5. Classify input/output scripts, derive addresses
-#   6. Detect RBF, timelocks, warnings
-#   7. Build and output JSON report
-#   8. Write to out/<txid>.json and print to stdout
-
-error_json "NOT_IMPLEMENTED" "Transaction parsing is not yet implemented"
-echo "Error: Transaction parsing is not yet implemented" >&2
-exit 1
+# Run the Python CLI
+python -m chainlens.cli "$FIXTURE"
