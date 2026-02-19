@@ -1,9 +1,166 @@
-from typing import List, Optional, BinaryIO
+from typing import List, Optional, BinaryIO, Union, Tuple
 import io
 from dataclasses import dataclass, field
 
-from .utils import read_varint, read_bytes, double_sha256, bytes_to_hex
+from .utils import (
+    read_varint, read_bytes, double_sha256, bytes_to_hex, hash160,
+    p2pkh_address, p2sh_address, segwit_address, OP_CODE_NAMES
+)
 from .errors import InvalidTransactionError
+
+# --- Script Parsing Helpers ---
+
+@dataclass
+class ParsedScript:
+    script_type: str
+    address: Optional[str]
+    asm: str
+    # OP_RETURN extras
+    op_return_data_hex: Optional[str] = None
+    op_return_data_utf8: Optional[str] = None
+    op_return_protocol: Optional[str] = None
+
+def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: bool = False) -> ParsedScript:
+    """Parses a script (pubkey or sig) and returns classification info."""
+    
+    # 1. Disassemble (ASM)
+    ops = []
+    stream = io.BytesIO(script_bytes)
+    while True:
+        b = stream.read(1)
+        if not b: break
+        op = b[0]
+        
+        if 0x01 <= op <= 0x4b: # Direct push
+            n = op
+            data = stream.read(n)
+            ops.append(f"OP_PUSHBYTES_{n} {data.hex()}")
+        elif op == 0x4c: # OP_PUSHDATA1
+            n = int.from_bytes(stream.read(1), 'little')
+            data = stream.read(n)
+            ops.append(f"OP_PUSHDATA1 {data.hex()}")
+        elif op == 0x4d: # OP_PUSHDATA2
+            n = int.from_bytes(stream.read(2), 'little')
+            data = stream.read(n)
+            ops.append(f"OP_PUSHDATA2 {data.hex()}")
+        elif op == 0x4e: # OP_PUSHDATA4
+            n = int.from_bytes(stream.read(4), 'little')
+            data = stream.read(n)
+            ops.append(f"OP_PUSHDATA4 {data.hex()}")
+        else:
+            ops.append(OP_CODE_NAMES.get(op, f"OP_UNKNOWN_{op:02x}"))
+
+    asm = " ".join(ops)
+    
+    # 2. Classification
+    # We need a robust way to match patterns.
+    # For now, simplistic matching based on standard templates.
+    
+    # helper to get raw opcodes without data for matching
+    # actually, pattern matching usually looks at the bytecode structure.
+    
+    s = script_bytes
+    l = len(s)
+    
+    stype = "unknown"
+    addr = None
+    
+    # P2PKH: OP_DUP OP_HASH160 <20 bytes> OP_EQUALVERIFY OP_CHECKSIG
+    # 1 + 1 + 1 + 20 + 1 + 1 = 25 bytes
+    if l == 25 and s[0] == 0x76 and s[1] == 0xa9 and s[2] == 0x14 and s[23] == 0x88 and s[24] == 0xac:
+        stype = "p2pkh"
+        addr = p2pkh_address(s[3:23])
+        
+    # P2SH: OP_HASH160 <20 bytes> OP_EQUAL
+    # 1 + 1 + 20 + 1 = 23 bytes
+    elif l == 23 and s[0] == 0xa9 and s[1] == 0x14 and s[22] == 0x87:
+        stype = "p2sh"
+        addr = p2sh_address(s[2:22])
+
+    # P2WPKH: OP_0 <20 bytes>
+    # 1 + 1 + 20 = 22 bytes
+    elif l == 22 and s[0] == 0x00 and s[1] == 0x14:
+        stype = "p2wpkh"
+        addr = segwit_address(0, s[2:22])
+
+    # P2WSH: OP_0 <32 bytes>
+    # 1 + 1 + 32 = 34 bytes
+    elif l == 34 and s[0] == 0x00 and s[1] == 0x20:
+        stype = "p2wsh"
+        addr = segwit_address(0, s[2:34])
+
+    # P2TR: OP_1 <32 bytes>
+    # 1 + 1 + 32 = 34 bytes
+    elif l == 34 and s[0] == 0x51 and s[1] == 0x20:
+        stype = "p2tr"
+        addr = segwit_address(1, s[2:34])
+
+    # OP_RETURN
+    elif l > 0 and s[0] == 0x6a:
+        stype = "op_return"
+        # Extract payload
+        # Find all data pushes after OP_RETURN
+        # Re-parse stream to extract pushes specifically
+        op_ret_hex = ""
+        stream.seek(0)
+        # Skip to OP_RETURN
+        while True:
+            b = stream.read(1)
+            if not b: break
+            if b[0] == 0x6a: break
+        
+        while True:
+            b = stream.read(1)
+            if not b: break
+            op = b[0]
+            data = b""
+            if 0x01 <= op <= 0x4b:
+                data = stream.read(op)
+            elif op == 0x4c:
+                n = int.from_bytes(stream.read(1), 'little')
+                data = stream.read(n)
+            elif op == 0x4d:
+                n = int.from_bytes(stream.read(2), 'little')
+                data = stream.read(n)
+            elif op == 0x4e:
+                n = int.from_bytes(stream.read(4), 'little')
+                data = stream.read(n)
+            else:
+                # Non-push opcode in OP_RETURN payload?
+                # Spec says "concatenation of all data pushes".
+                # If we hit another opcode, maybe ignore or treat as raw?
+                # Usually OP_RETURN is followed ONLY by pushes.
+                pass 
+            op_ret_hex += data.hex()
+
+        return ParsedScript(
+            script_type=stype,
+            address=None,
+            asm=asm,
+            op_return_data_hex=op_ret_hex if op_ret_hex else "",
+            op_return_data_utf8=safe_utf8(op_ret_hex),
+            op_return_protocol=detect_protocol(op_ret_hex)
+        )
+
+    # Input classification (heuristic)
+    # If this logic is used for inputs, we need `witness` to distinguish native vs nested segwit.
+    # For now, this function is generic. We might handle input specific classification in TxIn.
+
+    return ParsedScript(stype, addr, asm)
+
+def safe_utf8(hex_str: str) -> Optional[str]:
+    if not hex_str: return None
+    try:
+        return bytes.fromhex(hex_str).decode('utf-8')
+    except:
+        return None
+
+def detect_protocol(hex_str: str) -> str:
+    if not hex_str: return "unknown"
+    if hex_str.startswith("6f6d6e69"): return "omni"
+    if hex_str.startswith("0109f91102"): return "opentimestamps"
+    return "unknown"
+
 
 @dataclass
 class TxIn:
@@ -12,14 +169,90 @@ class TxIn:
     script_sig: bytes
     sequence: int
     witness: List[bytes] = field(default_factory=list)
+    
+    # Enriched fields
+    prevout: Optional['TxOut'] = None 
+
+    def classify(self) -> ParsedScript:
+        # If coinbase
+        if self.txid == "00" * 32 and self.vout == 0xffffffff:
+            return ParsedScript("coinbase", None, "OP_0 OP_0") # rough asm, need proper decoding logic later
+
+        # Disassemble script_sig
+        parsed_sig = parse_script(self.script_sig)
+        asm = parsed_sig.asm
+        
+        stype = "unknown"
+        addr = None
+        
+        # We need prevout to know what we are spending
+        # But if we don't have it, we can only guess from script_sig/witness structure
+        # The prompt says "prevouts provides the spent outputs". We will assume we have prevout mapped.
+        
+        if self.prevout:
+            prev_spk = self.prevout.script_pubkey
+            # Check prevout type First?
+            prev_parsed = parse_script(prev_spk)
+            prev_type = prev_parsed.script_type
+            
+            if prev_type == "p2pkh":
+                stype = "p2pkh"
+                addr = prev_parsed.address
+            elif prev_type == "p2wpkh":
+                stype = "p2wpkh"
+                addr = prev_parsed.address
+            elif prev_type == "p2wsh":
+                stype = "p2wsh"
+                addr = prev_parsed.address # This is the address of the SCRIPT, not the spender
+            elif prev_type == "p2tr":
+                 # Identify keypath vs scriptpath
+                 # If witness has 1 element and it's 64 bytes -> keypath (signature)
+                 # Wait, BIP341 says keypath spend is 1 stack item (sig).
+                 if len(self.witness) == 1 and len(self.witness[0]) == 64:
+                     stype = "p2tr_keypath"
+                 else:
+                     stype = "p2tr_scriptpath"
+                 addr = prev_parsed.address
+            elif prev_type == "p2sh":
+                 # Could be P2SH-P2WPKH, P2SH-P2WSH, or vanilla P2SH
+                 # Look at redeem script (last push of script_sig)
+                 if not self.script_sig:
+                     # Empty script sig? Maybe it's P2SH-P2W* but without sig? 
+                     # Valid P2SH must have redeem script in scriptSig.
+                     pass
+                 else:
+                     # Parse script_sig to find redeem script
+                     # Simplistic: just take the whole byte content if it's a push?
+                     # Actually we need proper push extraction.
+                     # Let's assume standard push-only scriptSig.
+                     # Last item is redeemScript.
+                     pass 
+                     # TODO: Full P2SH nested logic requires parsing scriptSig pushes
+                     
+                     # Check if RedeemScript matches P2WPKH pattern (0x00 0x14 <pubkeyhash>)
+                     # If so -> p2sh-p2wpkh
+                     # If matches P2WSH pattern (0x00 0x20 <scripthash>) -> p2sh-p2wsh
+                     
+                     # Extract last push from asm or by re-parsing
+                     # Quick hack: parse_script on script_sig, look at end of bytes? No.
+                     # We need the pushes.
+                     pass
+            
+            # If we couldn't refine stype, fail back to simple mapping or "unknown"
+            if stype == "unknown" and prev_type in ["p2pkh", "p2sh", "p2wpkh", "p2wsh", "p2tr"]:
+                stype = prev_type # Default to prevout type if we can't be more specific? No, inputs have specific types.
+                # E.g. input spending P2PKH is P2PKH input.
+        
+        return ParsedScript(stype, addr, asm)
 
     def serialize(self) -> bytes:
-        res = bytes.fromhex(self.txid)[::-1] # Internal byte order
+        res = bytes.fromhex(self.txid)[::-1] 
         res += self.vout.to_bytes(4, 'little')
-        res += len(self.script_sig).to_bytes(1, 'little') if len(self.script_sig) < 0xfd else b'\xfd' + len(self.script_sig).to_bytes(2, 'little') # Simplified VarInt for length
-        # TODO: Use proper varint encoding for script_sig length in full implementation if needed, 
-        # but for now we assume standard scripts. Actually, let's use a helper if we can, 
-        # but for Phase 1 we just need read.
+        # VarInt len
+        l = len(self.script_sig)
+        if l < 0xfd: res += l.to_bytes(1, 'little')
+        elif l <= 0xffff: res += b'\xfd' + l.to_bytes(2, 'little')
+        else: res += b'\xfe' + l.to_bytes(4, 'little')
         res += self.script_sig
         res += self.sequence.to_bytes(4, 'little')
         return res
@@ -28,10 +261,12 @@ class TxIn:
 class TxOut:
     value: int
     script_pubkey: bytes
+    
+    def classify(self) -> ParsedScript:
+        return parse_script(self.script_pubkey)
 
     def serialize(self) -> bytes:
         res = self.value.to_bytes(8, 'little')
-        # Simplified VarInt for script length
         l = len(self.script_pubkey)
         if l < 0xfd:
             res += l.to_bytes(1, 'little')
@@ -74,10 +309,14 @@ class Transaction:
             stream.seek(-2, io.SEEK_CUR)
 
         # Inputs
-        count_in = read_varint(stream)
+        try:
+            count_in = read_varint(stream)
+        except EOFError:
+            raise InvalidTransactionError("Truncated input count")
+            
         for _ in range(count_in):
             txid_bytes = read_bytes(stream, 32)
-            txid = txid_bytes[::-1].hex() # Display order
+            txid = txid_bytes[::-1].hex() 
             vout = int.from_bytes(read_bytes(stream, 4), 'little')
             script_len = read_varint(stream)
             script_sig = read_bytes(stream, script_len)
@@ -85,7 +324,11 @@ class Transaction:
             tx.inputs.append(TxIn(txid, vout, script_sig, sequence))
 
         # Outputs
-        count_out = read_varint(stream)
+        try:
+            count_out = read_varint(stream)
+        except EOFError:
+            raise InvalidTransactionError("Truncated output count")
+
         for _ in range(count_out):
             value = int.from_bytes(read_bytes(stream, 8), 'little')
             script_len = read_varint(stream)
@@ -113,10 +356,10 @@ class Transaction:
         if include_witness and self.is_segwit:
             res += b'\x00\x01'
         
-        # Inputs count (VarInt) - simplified for Phase 1
         l = len(self.inputs)
         if l < 0xfd: res += l.to_bytes(1, 'little')
-        else: res += b'\xfd' + l.to_bytes(2, 'little') # TODO: Full VarInt support
+        elif l <= 0xffff: res += b'\xfd' + l.to_bytes(2, 'little')
+        else: res += b'\xfe' + l.to_bytes(4, 'little')
 
         for txin in self.inputs:
             res += bytes.fromhex(txin.txid)[::-1]
@@ -128,10 +371,10 @@ class Transaction:
             res += txin.script_sig
             res += txin.sequence.to_bytes(4, 'little')
 
-        # Outputs count
         l = len(self.outputs)
         if l < 0xfd: res += l.to_bytes(1, 'little')
-        else: res += b'\xfd' + l.to_bytes(2, 'little')
+        elif l <= 0xffff: res += b'\xfd' + l.to_bytes(2, 'little')
+        else: res += b'\xfe' + l.to_bytes(4, 'little')
 
         for txout in self.outputs:
             res += txout.serialize()
@@ -140,7 +383,8 @@ class Transaction:
             for txin in self.inputs:
                 wl = len(txin.witness)
                 if wl < 0xfd: res += wl.to_bytes(1, 'little')
-                else: res += b'\xfd' + wl.to_bytes(2, 'little')
+                elif wl <= 0xffff: res += b'\xfd' + wl.to_bytes(2, 'little')
+                else: res += b'\xfe' + wl.to_bytes(4, 'little')
                 for item in txin.witness:
                     il = len(item)
                     if il < 0xfd: res += il.to_bytes(1, 'little')
@@ -153,7 +397,6 @@ class Transaction:
 
     @property
     def txid(self) -> str:
-        # TXID is double-sha256 of legacy serialization (no witness)
         raw = self.serialize(include_witness=False)
         return double_sha256(raw)[::-1].hex()
 
@@ -161,8 +404,6 @@ class Transaction:
     def wtxid(self) -> Optional[str]:
         if not self.is_segwit:
             return None
-        # WTXID is double-sha256 of full serialization (with witness)
-        # Note: Coinbase has special wtxid rule (0x0...0), but for generic parsing:
         raw = self.serialize(include_witness=True)
         return double_sha256(raw)[::-1].hex()
 
@@ -172,7 +413,6 @@ class Transaction:
 
     @property
     def weight(self) -> int:
-        # weight = 3 * base_size + total_size
         base_size = len(self.serialize(include_witness=False))
         total_size = len(self.serialize(include_witness=True))
         return (base_size * 3) + total_size
