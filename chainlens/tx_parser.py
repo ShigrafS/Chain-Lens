@@ -1,5 +1,6 @@
 from typing import List, Optional, BinaryIO, Union, Tuple
 import io
+import hashlib
 from dataclasses import dataclass, field
 
 from .utils import (
@@ -240,29 +241,40 @@ class TxIn:
                      stype = "p2tr_scriptpath"
                  addr = prev_parsed.address
             elif prev_type == "p2sh":
-                 # Could be P2SH-P2WPKH, P2SH-P2WSH, or vanilla P2SH
-                 # Look at redeem script (last push of script_sig)
                  if not self.script_sig:
-                     # Empty script sig? Maybe it's P2SH-P2W* but without sig? 
-                     # Valid P2SH must have redeem script in scriptSig.
                      pass
                  else:
-                     # Parse script_sig to find redeem script
-                     # Simplistic: just take the whole byte content if it's a push?
-                     # Actually we need proper push extraction.
-                     # Let's assume standard push-only scriptSig.
-                     # Last item is redeemScript.
-                     pass 
-                     # TODO: Full P2SH nested logic requires parsing scriptSig pushes
-                     
-                     # Check if RedeemScript matches P2WPKH pattern (0x00 0x14 <pubkeyhash>)
-                     # If so -> p2sh-p2wpkh
-                     # If matches P2WSH pattern (0x00 0x20 <scripthash>) -> p2sh-p2wsh
-                     
-                     # Extract last push from asm or by re-parsing
-                     # Quick hack: parse_script on script_sig, look at end of bytes? No.
-                     # We need the pushes.
-                     pass
+                     # Validate scriptSig only contains pushes
+                     # parse_script's asm puts one opcode/push per token. If all are pushes, lengths match.
+                     is_push_only = False
+                     if parsed_sig.asm:
+                         is_push_only = (len(parsed_sig.pushes) == len(parsed_sig.asm.split()))
+                         
+                     if not is_push_only:
+                         parsed_sig.warnings.append("NON_STANDARD_SCRIPT")
+                         
+                     if is_push_only and len(parsed_sig.pushes) > 0:
+                         redeem_script = parsed_sig.pushes[-1]
+                         
+                         # Check if redeemScript hash matches P2SH prevout (0xa9 0x14 <20 bytes> 0x87)
+                         if len(prev_spk) == 23 and hash160(redeem_script) != prev_spk[2:22]:
+                             parsed_sig.warnings.append("P2SH_REDEEMSCRIPT_HASH_MISMATCH")
+                             
+                         # Detect Nested SegWit
+                         # Must be exactly 1 push (the redeem script itself)
+                         if len(parsed_sig.pushes) == 1:
+                             rs_len = len(redeem_script)
+                             # P2SH-P2WPKH: 0x00 0x14 <20 bytes>
+                             if rs_len == 22 and redeem_script[0] == 0x00 and redeem_script[1] == 0x14:
+                                 stype = "p2sh-p2wpkh"
+                             # P2SH-P2WSH: 0x00 0x20 <32 bytes>
+                             elif rs_len == 34 and redeem_script[0] == 0x00 and redeem_script[1] == 0x20:
+                                 stype = "p2sh-p2wsh"
+                                 if len(self.witness) > 0:
+                                     witness_script = self.witness[-1]
+                                     expected_wsh = redeem_script[2:34]
+                                     if hashlib.sha256(witness_script).digest() != expected_wsh:
+                                         parsed_sig.warnings.append("WITNESS_SCRIPT_HASH_MISMATCH")
             
             # If we couldn't refine stype, fail back to simple mapping or "unknown"
             if stype == "unknown" and prev_type in ["p2pkh", "p2sh", "p2wpkh", "p2wsh", "p2tr"]:

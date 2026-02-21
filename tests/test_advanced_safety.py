@@ -3,7 +3,7 @@ import io
 import sys
 from chainlens.utils import read_varint, merkle_root
 from chainlens.tx_parser import Transaction, parse_script
-from chainlens.errors import InvalidTransactionError
+from chainlens.errors import InvalidTransactionError, ChainLensError
 
 class TestAdvancedSafety(unittest.TestCase):
     
@@ -76,7 +76,7 @@ class TestAdvancedSafety(unittest.TestCase):
         data = b'\xff\xff\xff\xff\xff\xff\xff\xff\xff'
         stream = io.BytesIO(data)
         
-        with self.assertRaisesRegex(ValueError, "VarInt too large"):
+        with self.assertRaisesRegex(ChainLensError, "VarInt abnormally large"):
             read_varint(stream)
 
     def test_non_minimal_push(self):
