@@ -5,10 +5,10 @@ from dataclasses import dataclass, field
 
 from .utils import (
     read_varint, read_bytes, double_sha256, bytes_to_hex, 
-    merkle_root, xor_bytes
+    merkle_root, xor_bytes, SafeReader
 )
 from .tx_parser import Transaction, TxIn, TxOut
-from .errors import InvalidBlockError
+from .errors import InvalidBlockError, ChainLensError
 
 @dataclass
 class BlockHeader:
@@ -50,9 +50,14 @@ def decompress_amount(n: int) -> int:
     if e < 9:
         d = (n % 9) + 1
         n //= 9
-        return n * (10**(e+1)) + d * (10**e)
+        amount = n * (10**(e+1)) + d * (10**e)
     else:
-        return n * (10**9)
+        amount = n * (10**9)
+        
+    if amount < 0 or amount > 21_000_000 * 100_000_000:
+        raise ChainLensError("INVALID_UNDO_DATA", f"Invalid amount in undo: {amount}")
+        
+    return amount
 
 def decompress_script(stream: BinaryIO) -> bytes:
     # Bitcoin Core DecompressScript
@@ -71,7 +76,11 @@ def decompress_script(stream: BinaryIO) -> bytes:
         return b'' # Placeholder if complex
     
     length = code - 6
-    if length < 0: raise InvalidBlockError(f"Invalid script compression code: {code}")
+    if length < 0: raise ChainLensError("INVALID_UNDO_DATA", f"Invalid script compression code: {code}")
+    
+    if hasattr(stream, 'remaining') and length > stream.remaining():
+        raise ChainLensError("TRUNCATED_UNDO", "Script length exceeds remaining bytes")
+        
     return read_bytes(stream, length)
 
 @dataclass
@@ -289,64 +298,48 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                     u_size = int.from_bytes(u_meta[4:8], 'little')
                     undo_blob = u_chk.read(u_size)
                     
-                    us = io.BytesIO(undo_blob)
+                    # Strict boundary constraints
+                    us = SafeReader(undo_blob)
                     
-                    try:
-                        num_tx_undos = read_varint(us)
-                        tx_idx = 1 # Start after coinbase, as coinbase has no undo data
-                        for _ in range(num_tx_undos):
-                            if tx_idx >= len(txs): break
-                            tx = txs[tx_idx]
-                            
-                            num_coins = read_varint(us)
-                            
-                            # Strict check: `num_coins` (number of prevouts in undo record) must match `len(tx.inputs)`
-                            if num_coins != len(tx.inputs):
-                                 raise InvalidBlockError(f"Undo input count mismatch for tx {tx.txid}: expected {len(tx.inputs)}, got {num_coins}")
-                            
-                            for i in range(num_coins):
-                                # The `if i < len(tx.inputs)` check is now redundant due to the `num_coins != len(tx.inputs)` check above.
-                                # However, keeping it doesn't hurt and provides an extra layer of safety if the above check were removed.
-                                if i < len(tx.inputs): 
-                                    # Parse Coin
-                                    code = read_varint(us)
-                                    height = code >> 1
-                                    is_coinbase = (code & 1) != 0
-                                    
-                                    amt_comp = read_varint(us)
-                                    amount = decompress_amount(amt_comp)
-                                    
-                                    script = decompress_script(us)
-                                    
-                                    tx.inputs[i].prevout = TxOut(amount, script)
-                            
-                            tx_idx += 1
-                            
-                        # Validate undo match
-                        # Expected undo count is transactions with inputs (excluding coinbase).
-                        # Coinbase has inputs but no undo data.
-                        # Rev file usually has entries for tx[1]..tx[N].
-                        # So num_tx_undos should equal len(txs) - 1.
+                    # The try-except blocks from old iteration logic exist globally in CLI now.
+                    # We remove the swallowed `except Exception: pass` to let ChainLensError bubble up.
+                    num_tx_undos = read_varint(us)
+                    tx_idx = 1 # Start after coinbase, as coinbase has no undo data
+                    for _ in range(num_tx_undos):
+                        if tx_idx >= len(txs): break
+                        tx = txs[tx_idx]
                         
-                        expected_undo_count = len(txs) - 1
-                        if num_tx_undos != expected_undo_count:
-                             raise InvalidBlockError(f"Undo count mismatch: expected {expected_undo_count}, got {num_tx_undos}")
+                        num_coins = read_varint(us)
                         
-                        # Also check if we consumed all undos?
-                        # The loop `for _ in range(num_tx_undos)` does that.
-                        # And `tx_idx` tracks it.
-                        if tx_idx != len(txs):
-                             # This implies we didn't iterate up to the last transaction?
-                             # Or num_tx_undos was less than expected?
-                             # If num_tx_undos < len(txs)-1, we break early.
-                             # So tx_idx would be < len(txs).
-                             raise InvalidBlockError(f"Undo mismatch: processed up to tx index {tx_idx}, expected {len(txs)}")
+                        # Strict check: `num_coins` (number of prevouts in undo record) must match `len(tx.inputs)`
+                        if num_coins != len(tx.inputs):
+                                raise ChainLensError("UNDO_MISMATCH", f"Undo input count mismatch for tx {tx.txid}: expected {len(tx.inputs)}, got {num_coins}")
                             
-                    except Exception:
-                        pass
+                        for i in range(num_coins):
+                            # The `if i < len(tx.inputs)` check is now redundant due to the `num_coins != len(tx.inputs)` check above.
+                            # However, keeping it doesn't hurt and provides an extra layer of safety if the above check were removed.
+                            if i < len(tx.inputs): 
+                                # Parse Coin
+                                code = read_varint(us)
+                                height = code >> 1
+                                is_coinbase = (code & 1) != 0
+                                
+                                amt_comp = read_varint(us)
+                                amount = decompress_amount(amt_comp)
+                                
+                                script = decompress_script(us)
+                                
+                                tx.inputs[i].prevout = TxOut(amount, script)
                             
-                    except Exception:
-                        pass
+                        tx_idx += 1
+                        
+                    # Validate undo match
+                    expected_undo_count = len(txs) - 1
+                    if num_tx_undos != expected_undo_count:
+                            raise ChainLensError("UNDO_MISMATCH", f"Undo count mismatch: expected {expected_undo_count}, got {num_tx_undos}")
+                    
+                    if tx_idx != len(txs):
+                            raise ChainLensError("UNDO_MISMATCH", f"Undo mismatch: processed up to tx index {tx_idx}, expected {len(txs)}")
 
             # Finalize Block
             block.calculate_stats()
