@@ -1,35 +1,67 @@
 import hashlib
-from typing import Tuple, BinaryIO, List
+from typing import Tuple, BinaryIO, List, Union
 import struct
+from .errors import ChainLensError
 
 __all__ = [
     'read_varint', 'read_bytes', 'double_sha256', 'bytes_to_hex',
     'hash160', 'p2pkh_address', 'p2sh_address', 'segwit_address',
-    'OP_CODE_NAMES', 'merkle_root', 'xor_bytes'
+    'OP_CODE_NAMES', 'merkle_root', 'xor_bytes', 'SafeReader'
 ]
+
+class SafeReader:
+    def __init__(self, data: bytes):
+        self.data = data
+        self.pos = 0
+
+    def read(self, n: int) -> bytes:
+        if n < 0:
+            raise ChainLensError("INVALID_UNDO_DATA", "Negative read length")
+        if self.pos + n > len(self.data):
+            raise ChainLensError("TRUNCATED_UNDO", "Unexpected EOF in undo file")
+        chunk = self.data[self.pos:self.pos+n]
+        self.pos += n
+        return chunk
+
+    def remaining(self) -> int:
+        return len(self.data) - self.pos
 
 def double_sha256(data: bytes) -> bytes:
     """Computes double SHA-256 of the input data."""
     return hashlib.sha256(hashlib.sha256(data).digest()).digest()
 
-def read_varint(stream: BinaryIO) -> int:
-    """Reads a VarInt from the stream."""
+def read_varint(stream: Union[BinaryIO, SafeReader]) -> int:
+    """Reads a VarInt from the stream with canonical encoding enforcement and bounded limits."""
+    # Using read() which works on both standard streams and SafeReader
     data = stream.read(1)
     if not data:
+        # Standard EOF error for normal parsers, SafeReader handles its own TRUNCATED_UNDO
         raise EOFError("Unexpected end of stream while reading VarInt")
     prefix = data[0]
 
     if prefix < 0xfd:
-        return prefix
+        val = prefix
     elif prefix == 0xfd:
-        return int.from_bytes(stream.read(2), 'little')
+        val = int.from_bytes(stream.read(2), 'little')
+        if val < 0xfd:
+            raise ValueError(f"Non-canonical VarInt: prefix FD but value {val} < 0xfd")
     elif prefix == 0xfe:
-        return int.from_bytes(stream.read(4), 'little')
+        val = int.from_bytes(stream.read(4), 'little')
+        if val <= 0xffff:
+            raise ValueError(f"Non-canonical VarInt: prefix FE but value {val} <= 0xffff")
     else:
-        return int.from_bytes(stream.read(8), 'little')
+        val = int.from_bytes(stream.read(8), 'little')
+        if val <= 0xffffffff:
+            raise ValueError(f"Non-canonical VarInt: prefix FF but value {val} <= 0xffffffff")
+        
+    # Safety: Extreme Memory Protection
+    if val > 10_000_000: 
+        raise ChainLensError("INVALID_UNDO_DATA", f"VarInt abnormally large: {val}")
+        
+    return val
 
 def read_bytes(stream: BinaryIO, n: int) -> bytes:
-    """Reads exactly n bytes from the stream."""
+    """Reads exactly n bytes from the stream, raising EOFError if insufficient."""
     data = stream.read(n)
     if len(data) < n:
         raise EOFError(f"Expected {n} bytes, got {len(data)}")
@@ -166,7 +198,10 @@ def merkle_root(hashes: List[bytes]) -> str:
     if not hashes:
         return "00" * 32
     
-    current_level = hashes
+    if len(hashes) == 1:
+        return hashes[0][::-1].hex()
+
+    current_level = list(hashes) # Copy to avoid modifying input if needed
     
     while len(current_level) > 1:
         next_level = []

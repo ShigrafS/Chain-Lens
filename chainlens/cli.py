@@ -16,6 +16,14 @@ def main():
     if args.block:
         # Block Mode
         blk_path, rev_path, xor_path = args.block
+        import os
+        
+        # Memory Bomb Protection
+        if rev_path and os.path.exists(rev_path):
+            if os.path.getsize(rev_path) > 32_000_000:
+                print(json.dumps({"ok": False, "error": {"code": "INVALID_UNDO_DATA", "message": "Undo file too large"}}))
+                sys.exit(1)
+                
         from .block_parser import parse_block_file
         
         try:
@@ -189,10 +197,12 @@ def main():
                     
             return
 
+        except ChainLensError as e:
+            print(json.dumps({"ok": False, "error": {"code": e.code, "message": e.message}}))
+            sys.exit(1)
         except Exception as e:
-            import traceback
-            traceback.print_exc()
-            print(json.dumps({"ok": False, "error": {"code": "INTERNAL_ERROR", "message": str(e)}}))
+            # Catch-all: Never leak traceback. Assume malformed parsing.
+            print(json.dumps({"ok": False, "error": {"code": "INVALID_UNDO_DATA", "message": "Malformed block/undo data"}}))
             sys.exit(1)
         
     if not args.fixture:
