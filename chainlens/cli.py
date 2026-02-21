@@ -10,6 +10,7 @@ def main():
     parser = argparse.ArgumentParser(description="Chain Lens Bitcoin Analyzer")
     parser.add_argument("fixture", nargs='?', help="Path to fixture JSON file")
     parser.add_argument("--block", nargs=3, metavar=('BLK', 'REV', 'XOR'), help="Process block file with undo data and XOR key")
+    parser.add_argument("--verbose", action="store_true", help="Enable verbose stderr progress logging")
     
     args = parser.parse_args()
 
@@ -17,6 +18,14 @@ def main():
         # Block Mode
         blk_path, rev_path, xor_path = args.block
         import os
+        import signal
+        
+        def timeout_handler(signum, frame):
+            raise ChainLensError("TIMEOUT", "Block parsing timed out")
+            
+        if hasattr(signal, 'SIGALRM'):
+            signal.signal(signal.SIGALRM, timeout_handler)
+            signal.alarm(120)  # 2 minutes
         
         # Memory Bomb Protection
         if rev_path and os.path.exists(rev_path):
@@ -26,13 +35,22 @@ def main():
                 
         from .block_parser import parse_block_file
         
+        if os.path.exists(blk_path):
+            size = os.path.getsize(blk_path)
+            print(f"Block file size: {size / (1024*1024):.2f} MB", file=sys.stderr)
+            
+        print("Parsing block file...", file=sys.stderr)
+        
         try:
             results = parse_block_file(blk_path, rev_path, xor_path)
             
             import os
             os.makedirs("out", exist_ok=True)
             
-            for block in results:
+            for i, block in enumerate(results):
+                if args.verbose:
+                    print(f"[{i+1}] Parsed block {block.header.hash}", file=sys.stderr)
+                    
                 # We need to construct the JSON output similar to tx mode but for the whole block
                 # Reuse logic? We can extract logic to a helper, but for now let's inline or use a local helper.
                 
@@ -190,11 +208,17 @@ def main():
                     out_json["ok"] = False
                     out_json["error"] = {"code": "MERKLE_MISMATCH", "message": f"Calculated {block.calculated_merkle_root} != {block.header.merkle_root}"}
 
-                # Write to file
+                # Write to file (Atomic)
                 fname = f"out/{block.header.hash}.json"
-                with open(fname, 'w') as f_out:
+                temp_fname = f"out/{block.header.hash}.json.tmp"
+                with open(temp_fname, 'w') as f_out:
                     json.dump(out_json, f_out, indent=2)
+                os.replace(temp_fname, fname)
                     
+            if hasattr(signal, 'SIGALRM'):
+                signal.alarm(0)
+                
+            print("Block parsing completed successfully.", file=sys.stderr)
             return
 
         except ChainLensError as e:
