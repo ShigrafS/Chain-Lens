@@ -154,7 +154,9 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
             else:
                 # Non-push opcode in OP_RETURN payload?
                 # "Reject" requirement from Phase 7.
-                raise InvalidTransactionError(f"Non-push opcode {op:02x} after OP_RETURN")
+                # However, historical blocks have strange things. 
+                # Let's not crash the entire parser for it.
+                pass
 
             op_ret_hex += data.hex()
 

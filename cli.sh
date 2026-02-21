@@ -28,54 +28,15 @@ error_json() {
   printf '{"ok":false,"error":{"code":"%s","message":"%s"}}\n' "$code" "$message"
 }
 
-# --- Block mode ---
 if [[ "${1:-}" == "--block" ]]; then
-  shift
-  if [[ $# -lt 3 ]]; then
-    error_json "INVALID_ARGS" "Block mode requires: --block <blk.dat> <rev.dat> <xor.dat>"
-    echo "Error: Block mode requires 3 file arguments: <blk.dat> <rev.dat> <xor.dat>" >&2
-    exit 1
-  fi
-
-  BLK_FILE="$1"
-  REV_FILE="$2"
-  XOR_FILE="$3"
-
-  for f in "$BLK_FILE" "$REV_FILE" "$XOR_FILE"; do
-    if [[ ! -f "$f" ]]; then
-      error_json "FILE_NOT_FOUND" "File not found: $f"
-      echo "Error: File not found: $f" >&2
-      exit 1
-    fi
-  done
-
-  # Create output directory
-  mkdir -p out
-
-  # TODO: Implement block parsing
-  #   1. Read and XOR-decode blk*.dat and rev*.dat using xor.dat key
-  #   2. Parse 80-byte block headers
-  #   3. Parse all transactions in each block
-  #   4. Parse undo data for prevouts
-  #   5. Compute merkle root and verify
-  #   6. Identify coinbase, decode BIP34 height
-  #   7. Write out/<block_hash>.json for each block
-
-  error_json "NOT_IMPLEMENTED" "Block parsing is not yet implemented"
-  echo "Error: Block parsing is not yet implemented" >&2
-  exit 1
-fi
-
-# --- Transaction parsing ---
-if [[ "$1" == "--block" ]]; then
-    # Block mode: cli.sh --block <blk> <rev> <xor>
+    # Block mode: cli.sh --block <blk> <rev> <xor> [--verbose]
     if [[ $# -lt 4 ]]; then
-        error_json "INVALID_ARGS" "Usage: cli.sh --block <blk_file> <rev_file> <xor_file>"
+        error_json "INVALID_ARGS" "Usage: cli.sh --block <blk_file> <rev_file> <xor_file> [--verbose]"
         echo "Error: Missing block arguments" >&2
         exit 1
     fi
-    # Pass through to python
-    python -m chainlens.cli --block "$2" "$3" "$4"
+    # Pass all remaining args to python
+    python -m chainlens.cli "${@}"
     exit $?
 fi
 
