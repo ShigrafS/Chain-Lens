@@ -19,12 +19,17 @@ class ParsedScript:
     op_return_data_hex: Optional[str] = None
     op_return_data_utf8: Optional[str] = None
     op_return_protocol: Optional[str] = None
+    op_return_protocol: Optional[str] = None
+    warnings: List[str] = field(default_factory=list)
+    pushes: List[bytes] = field(default_factory=list)
 
 def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: bool = False) -> ParsedScript:
     """Parses a script (pubkey or sig) and returns classification info."""
     
     # 1. Disassemble (ASM)
     ops = []
+    warnings = []
+    pushes = [] # Store raw data of pushes
     stream = io.BytesIO(script_bytes)
     while True:
         b = stream.read(1)
@@ -35,18 +40,31 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
             n = op
             data = stream.read(n)
             ops.append(f"OP_PUSHBYTES_{n} {data.hex()}")
+            pushes.append(data)
         elif op == 0x4c: # OP_PUSHDATA1
             n = int.from_bytes(stream.read(1), 'little')
+            if n < 76:
+                 warnings.append("NON_MINIMAL_PUSH")
             data = stream.read(n)
             ops.append(f"OP_PUSHDATA1 {data.hex()}")
+            pushes.append(data)
         elif op == 0x4d: # OP_PUSHDATA2
             n = int.from_bytes(stream.read(2), 'little')
+            if n <= 0xff:
+                 warnings.append("NON_MINIMAL_PUSH")
             data = stream.read(n)
             ops.append(f"OP_PUSHDATA2 {data.hex()}")
+            pushes.append(data)
         elif op == 0x4e: # OP_PUSHDATA4
             n = int.from_bytes(stream.read(4), 'little')
+            if n <= 0xffff:
+                 warnings.append("NON_MINIMAL_PUSH")
             data = stream.read(n)
             ops.append(f"OP_PUSHDATA4 {data.hex()}")
+            pushes.append(data)
+        elif op == 0x00: # OP_0 is often treated as empty push
+            ops.append("OP_0")
+            pushes.append(b"")
         else:
             ops.append(OP_CODE_NAMES.get(op, f"OP_UNKNOWN_{op:02x}"))
 
@@ -114,7 +132,9 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
             if not b: break
             op = b[0]
             data = b""
-            if 0x01 <= op <= 0x4b:
+            if op == 0x00:
+                pass # Extracted as empty push 
+            elif 0x01 <= op <= 0x4b:
                 data = stream.read(op)
             elif op == 0x4c:
                 n = int.from_bytes(stream.read(1), 'little')
@@ -124,13 +144,17 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
                 data = stream.read(n)
             elif op == 0x4e:
                 n = int.from_bytes(stream.read(4), 'little')
+                if n <= 0xffff:
+                     warnings.append("NON_MINIMAL_PUSH")
                 data = stream.read(n)
+            elif 0x4f <= op <= 0x60:
+                # OP_1NEGATE, OP_0, OP_1 - OP_16
+                pass # These push values but have no dedicated payload bytes following them
             else:
                 # Non-push opcode in OP_RETURN payload?
-                # Spec says "concatenation of all data pushes".
-                # If we hit another opcode, maybe ignore or treat as raw?
-                # Usually OP_RETURN is followed ONLY by pushes.
-                pass 
+                # "Reject" requirement from Phase 7.
+                raise InvalidTransactionError(f"Non-push opcode {op:02x} after OP_RETURN")
+
             op_ret_hex += data.hex()
 
         return ParsedScript(
@@ -139,14 +163,16 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
             asm=asm,
             op_return_data_hex=op_ret_hex if op_ret_hex else "",
             op_return_data_utf8=safe_utf8(op_ret_hex),
-            op_return_protocol=detect_protocol(op_ret_hex)
+            op_return_protocol=detect_protocol(op_ret_hex),
+            warnings=warnings,
+            pushes=pushes # We need to collect these in the FIRST loop
         )
 
     # Input classification (heuristic)
     # If this logic is used for inputs, we need `witness` to distinguish native vs nested segwit.
     # For now, this function is generic. We might handle input specific classification in TxIn.
 
-    return ParsedScript(stype, addr, asm)
+    return ParsedScript(stype, addr, asm, warnings=warnings, pushes=pushes)
 
 def safe_utf8(hex_str: str) -> Optional[str]:
     if not hex_str: return None
@@ -286,11 +312,19 @@ class Transaction:
         self.locktime = 0
         self._raw_size = 0
         self._weight = 0
+        self.warnings = set()
 
     @classmethod
     def from_hex(cls, hex_str: str) -> 'Transaction':
-        stream = io.BytesIO(bytes.fromhex(hex_str))
-        return cls.deserialize(stream)
+        data = bytes.fromhex(hex_str)
+        stream = io.BytesIO(data)
+        tx = cls.deserialize(stream)
+        
+        # Check for trailing bytes
+        if stream.tell() != len(data):
+             raise InvalidTransactionError("Extra trailing bytes after transaction")
+             
+        return tx
 
     @classmethod
     def deserialize(cls, stream: BinaryIO) -> 'Transaction':
@@ -313,12 +347,35 @@ class Transaction:
             count_in = read_varint(stream)
         except EOFError:
             raise InvalidTransactionError("Truncated input count")
+        
+        if count_in > 10000: # Resource limit
+            raise InvalidTransactionError(f"Too many inputs: {count_in}")
             
+        seen_prevouts = set()
+        
         for _ in range(count_in):
             txid_bytes = read_bytes(stream, 32)
             txid = txid_bytes[::-1].hex() 
             vout = int.from_bytes(read_bytes(stream, 4), 'little')
+            
+            # Duplicate prevout check (Edge Case 8)
+            # Coinbase input (00..00:ffffffff) is exempt? Spec says coinbase must be unique.
+            # But coinbase doesn't spend a prevout.
+            # Actually, standard rule: no two inputs can point to same prevout.
+            prevout_key = (txid, vout)
+            if prevout_key in seen_prevouts:
+                 # Except if it is coinbase? 
+                 # If coinbase, txid is 00..00. Can we have multiple coinbase inputs? No (Edge Case 13).
+                 # We handle single coinbase rule at block level.
+                 # Here just check duplicates.
+                 if txid != "00"*32:
+                     raise InvalidTransactionError(f"Duplicate prevout: {txid}:{vout}")
+            seen_prevouts.add(prevout_key)
+
             script_len = read_varint(stream)
+            if script_len > 10000: # Sanity limit for script sig
+                 raise InvalidTransactionError("Script sig too large")
+
             script_sig = read_bytes(stream, script_len)
             sequence = int.from_bytes(read_bytes(stream, 4), 'little')
             tx.inputs.append(TxIn(txid, vout, script_sig, sequence))
@@ -329,27 +386,88 @@ class Transaction:
         except EOFError:
             raise InvalidTransactionError("Truncated output count")
 
+        if count_out > 10000: # Resource limit
+            raise InvalidTransactionError(f"Too many outputs: {count_out}")
+
         for _ in range(count_out):
             value = int.from_bytes(read_bytes(stream, 8), 'little')
+            # Phase 7: Max Supply Cap
+            if value < 0 or value > 21_000_000 * 100_000_000:
+                 raise InvalidTransactionError("Invalid amount (exceeds MAX_SUPPLY or negative)")
+                 
             script_len = read_varint(stream)
+            if script_len > 10000: # Sanity limit
+                 raise InvalidTransactionError("Script pubkey too large")
+                 
             script_pubkey = read_bytes(stream, script_len)
             tx.outputs.append(TxOut(value, script_pubkey))
 
         # Witnesses
         if has_witness:
+            has_real_witness = False
             for txin in tx.inputs:
                 witness_count = read_varint(stream)
+                if witness_count > 10000: # Resource limit
+                     raise InvalidTransactionError("Too many witness items")
+                     
                 for _ in range(witness_count):
                     item_len = read_varint(stream)
+                    if item_len > 1_000_000: # Max witness item size (Phase 7: 1MB limit)
+                        raise InvalidTransactionError("Witness item too large")
+                        
                     item = read_bytes(stream, item_len)
                     txin.witness.append(item)
+                    if len(item) > 0: has_real_witness = True
+            
+            # Edge Case 2: SegWit marker but empty witness
+            # If marker is 0001, we EXPECT witness data.
+            # But maybe all inputs are non-segwit? 
+            # If flag is set, witnesses are present (count=0 for non-segwit inputs).
+            # "Empty items" means stack items are empty bytes.
+            # The edge case says: "if tx.is_segwit ... if not has_real_witness ... raise"
+            # Wait, if all inputs are legacy, witness_count is 0 for all.
+            # Then has_real_witness remains False.
+            # Is it invalid to have marker 0001 but no actual witness data?
+            # Yes, BIP141 says: "If the witness is empty, the result is equivalent to the legacy serialization."
+            # But the serialization format with marker 0001 is ONLY used if there IS witness data.
+            # However, some tests checks this.
+            if not has_real_witness:
+                 raise InvalidTransactionError("SegWit marker present but no witness data")
 
         tx.locktime = int.from_bytes(read_bytes(stream, 4), 'little')
         
         end_pos = stream.tell()
         tx._raw_size = end_pos - start_pos
         
+        tx.validate()
+        
         return tx
+
+    def validate(self):
+        # Phase 7 Validation
+        if len(self.inputs) == 0:
+             raise InvalidTransactionError("Transaction must have at least one input")
+        if len(self.outputs) == 0:
+             raise InvalidTransactionError("Transaction must have at least one output")
+             
+        # SegWit Validations
+        if self.is_segwit:
+             # Marker present but no witness check is handled in deserialize loop (has_real_witness)
+             
+             # Warning: No Witness Discount
+             # If weight == size * 4, implies no witness data was actually stripped/used effectively?
+             # Or rather, non-witness size * 4 == weight?
+             # User says: if tx.is_segwit and tx.weight == tx.size_bytes * 4
+             if self.weight == self.size_bytes * 4:
+                  self.warnings.add("NO_WITNESS_DISCOUNT")
+                  
+             # Witnesses length mismatch?
+             # We parse witness count per input. 
+             # So strictly speaking, every input HAS a witness stack (even if empty).
+             # deserialize loop guarantees `len(txin.witness) == input.witness_count` (conceptually)
+             # But we should ensure we parsed witnesses for ALL inputs if marker is present.
+             # The loop `for txin in tx.inputs` ensures we read witness stack for each input.
+             pass
 
     def serialize(self, include_witness: bool = True) -> bytes:
         res = self.version.to_bytes(4, 'little')
