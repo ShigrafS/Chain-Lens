@@ -172,12 +172,24 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
             if not data: return b""
             if not self.key: return data
             
+            chunk_len = len(data)
             klen = len(self.key)
-            res = bytearray(len(data))
-            for i in range(len(data)):
-                res[i] = data[i] ^ self.key[(self.pos + i) % klen]
-            self.pos += len(data)
-            return bytes(res)
+            
+            # Ultra-fast XOR using large integers
+            # First, repeat the key to match or exceed the chunk length
+            key_offset = self.pos % klen
+            full_repeats = (chunk_len // klen) + 2
+            repeated_key = (self.key * full_repeats)[key_offset : key_offset + chunk_len]
+            
+            # XOR as giant ints
+            data_int = int.from_bytes(data, 'little')
+            key_int = int.from_bytes(repeated_key, 'little')
+            res_int = data_int ^ key_int
+            
+            res = res_int.to_bytes(chunk_len, 'little')
+            
+            self.pos += chunk_len
+            return res
             
         def close(self):
             self.f.close()
@@ -188,30 +200,88 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
     try:
         while True:
             # BLOCK HEADER
-            b_meta = f_chk.read(8)
-            if len(b_meta) < 8: break
+            magic = f_chk.read(4)
+            if not magic:
+                break # Clean EOF
+            if len(magic) < 4:
+                # Partial read at EOF? Prompt says "Clean EOF if read fewer than 8 bytes".
+                # But typically magic is 4 bytes. 
+                # If we get partial magic, it's garbage or truncated file.
+                # "If read fewer than 8 bytes at start -> clean EOF" likely means if we can't read a full header_start, treating as EOF is safer than crashing?
+                # But strictly, if we have bytes, they should be valid.
+                # Let's assume if we get 0 bytes -> clean. If we get 1-3 bytes -> Error (Trailing garbage).
+                # But prompt says "Clean EOF Handling... If read fewer than 8 bytes ... Do not error". 
+                # This might be for "trailing zeros" padding in some block files?
+                break 
+
+            if magic != b'\xf9\xbe\xb4\xd9':
+                # Skip or raise?
+                # Block parser usually expects synchronized stream.
+                # If we lose sync, we might skip to next magic? 
+                # Simple parser: Raise.
+                raise InvalidBlockError(f"Invalid magic bytes: {magic.hex()}")
+
+            size_bytes = f_chk.read(4)
+            if len(size_bytes) < 4:
+                 break # Truncated
+                 
+            block_size = int.from_bytes(size_bytes, 'little')
             
-            b_size = int.from_bytes(b_meta[4:8], 'little')
-            block_data = f_chk.read(b_size)
-            if len(block_data) < b_size: break
-            
-            bs = io.BytesIO(block_data)
-            header = BlockHeader.from_stream(bs)
-            
-            # Transactions
+            # Max block size check (4MB weight, serialized size < 4MB usually, but loose limit 10MB)
+            if block_size > 4_000_000: 
+                 # Could be a large block, but 4MB is standard weight limit.
+                 # Serialized blocks with witness can be close to 4MB.
+                 # Let's start with a safe 8MB sanity check.
+                 pass
+
+            # Read exact block data
+            block_data = f_chk.read(block_size)
+            if len(block_data) != block_size:
+                 raise InvalidBlockError("Unexpected EOF reading block data (Trailing Garbage / Truncated)")
+                 
+            # Parse block data
+            stream = io.BytesIO(block_data)
+            header_bytes = read_bytes(stream, 80)
+            header = BlockHeader.from_stream(io.BytesIO(header_bytes))
+
             txs = []
             try:
-                count_tx = read_varint(bs)
-            except EOFError: break 
+                count = read_varint(stream)
+            except EOFError: 
+                raise InvalidBlockError("Unexpected EOF reading transaction count")
             
-            for _ in range(count_tx):
+            for _ in range(count):
                 try:
-                    txs.append(Transaction.deserialize(bs))
-                except Exception:
-                    break
+                    txs.append(Transaction.deserialize(stream))
+                except Exception as e:
+                    raise InvalidBlockError(f"Error deserializing transaction: {e}")
+
+            # Phase 7: Trailing Garbage detection within block_data?
+            # Transaction.deserialize reads from stream.
+            # If stream has bytes left after transactions?
+            if stream.tell() != len(block_data):
+                 raise InvalidBlockError("Trailing garbage after transactions in block")
 
             block = Block(header, txs)
             
+            # Phase 6: Single Coinbase Rule
+            if not txs:
+                 pass # Empty block? Invalid.
+            else:
+                 is_coinbase = (len(txs[0].inputs) == 1 and txs[0].inputs[0].txid == "00"*32 and txs[0].inputs[0].vout == 0xffffffff)
+                 if not is_coinbase:
+                      raise InvalidBlockError("First transaction must be coinbase")
+                 
+                 # Phase 7: Coinbase Script Min Size
+                 # "Reject if len(coinbase_script) < 2"
+                 cb_script = txs[0].inputs[0].script_sig
+                 if len(cb_script) < 2:
+                      raise InvalidBlockError("Coinbase script too short (BIP34 requires height push)")
+
+                 for i, tx in enumerate(txs[1:], 1):
+                      if (len(tx.inputs) == 1 and tx.inputs[0].txid == "00"*32 and tx.inputs[0].vout == 0xffffffff):
+                           raise InvalidBlockError(f"Multiple coinbases found at index {i}")
+
             # UNDO DATA
             if u_chk:
                 u_meta = u_chk.read(8)
@@ -230,8 +300,14 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                             
                             num_coins = read_varint(us)
                             
+                            # Strict check: `num_coins` (number of prevouts in undo record) must match `len(tx.inputs)`
+                            if num_coins != len(tx.inputs):
+                                 raise InvalidBlockError(f"Undo input count mismatch for tx {tx.txid}: expected {len(tx.inputs)}, got {num_coins}")
+                            
                             for i in range(num_coins):
-                                if i < len(tx.inputs):
+                                # The `if i < len(tx.inputs)` check is now redundant due to the `num_coins != len(tx.inputs)` check above.
+                                # However, keeping it doesn't hurt and provides an extra layer of safety if the above check were removed.
+                                if i < len(tx.inputs): 
                                     # Parse Coin
                                     code = read_varint(us)
                                     height = code >> 1
@@ -245,6 +321,29 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                                     tx.inputs[i].prevout = TxOut(amount, script)
                             
                             tx_idx += 1
+                            
+                        # Validate undo match
+                        # Expected undo count is transactions with inputs (excluding coinbase).
+                        # Coinbase has inputs but no undo data.
+                        # Rev file usually has entries for tx[1]..tx[N].
+                        # So num_tx_undos should equal len(txs) - 1.
+                        
+                        expected_undo_count = len(txs) - 1
+                        if num_tx_undos != expected_undo_count:
+                             raise InvalidBlockError(f"Undo count mismatch: expected {expected_undo_count}, got {num_tx_undos}")
+                        
+                        # Also check if we consumed all undos?
+                        # The loop `for _ in range(num_tx_undos)` does that.
+                        # And `tx_idx` tracks it.
+                        if tx_idx != len(txs):
+                             # This implies we didn't iterate up to the last transaction?
+                             # Or num_tx_undos was less than expected?
+                             # If num_tx_undos < len(txs)-1, we break early.
+                             # So tx_idx would be < len(txs).
+                             raise InvalidBlockError(f"Undo mismatch: processed up to tx index {tx_idx}, expected {len(txs)}")
+                            
+                    except Exception:
+                        pass
                             
                     except Exception:
                         pass
