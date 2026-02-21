@@ -6,6 +6,7 @@
     "scripts": {
         "start": "node server.js",
         "dev": "concurrently \"npm run start\" \"vite\"",
+        "stop": "npx kill-port 3000 5173 5174",
         "build": "tsc && vite build",
         "preview": "vite preview"
     },
