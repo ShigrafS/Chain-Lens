@@ -16,31 +16,74 @@ const port = 3000;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '2mb' })); // Limit JSON body size
 
 // Upload configuration
-const upload = multer({ dest: 'uploads/' });
+const upload = multer({
+    dest: 'uploads/',
+    limits: { fileSize: 2 * 1024 * 1024 } // 2MB limit
+});
 
 // Create uploads directory if it doesn't exist
 if (!fs.existsSync('uploads')) {
     fs.mkdirSync('uploads');
 }
 
+// Helper to sanitize filename (basic)
+function sanitizeFilename(name) {
+    if (!name) return "";
+    return name.replace(/[^a-zA-Z0-9._-]/g, '');
+}
+
+// 4. Concurrency Limit
+const MAX_CONCURRENT = 4;
+let activeProcesses = 0;
+
 // Helper to run CLI
 async function runChainLensCLI(args) {
+    if (activeProcesses >= MAX_CONCURRENT) {
+        throw new Error("Server busy: too many concurrent requests");
+    }
+
+    activeProcesses++;
     const cliPath = path.resolve(__dirname, '..');
     // We assume python is in path, and we run from the project root
+    // Wrap args in quotes? No, args string is constructed by caller.
     const command = `python -m chainlens.cli ${args}`;
 
     try {
         const { stdout, stderr } = await execPromise(command, { cwd: cliPath });
+
+        // Check for CLI errors in stderr usually requires exit code check, 
+        // but execPromise throws if exit code != 0.
+        // So if we are here, exit code is 0.
+
         if (stderr && !stderr.includes("Analysis complete")) {
+            // Log stderr but don't leak it in error unless critical
             console.error('CLI Stderr:', stderr);
         }
+
+        // Analyze output constraints (Backend Invalid JSON Handling)
+        try {
+            // Just validation, actual parsing happens in route
+            JSON.parse(stdout);
+        } catch (e) {
+            throw new Error("Invalid JSON from backend");
+        }
+
         return stdout;
     } catch (error) {
+        // Sanitize error message
         console.error('CLI Error:', error);
-        throw error;
+        if (error.message.includes("Server busy")) throw error;
+        if (error.message.includes("Invalid JSON")) throw error;
+
+        // If exec failed (non-zero exit), error.message contains command and stderr.
+        // We should return a generic error or the stderr if safe.
+        // Let's return generic.
+        throw new Error("CLI execution failed");
+    } finally {
+        activeProcesses--;
     }
 }
 
@@ -75,7 +118,12 @@ app.post('/api/analyze', async (req, res) => {
         const output = await runChainLensCLI(cliInputPath);
 
         // Parse output
-        const result = JSON.parse(output);
+        let result;
+        try {
+            result = JSON.parse(output);
+        } catch (e) {
+            return res.status(500).json({ ok: false, error: "Invalid JSON from backend" });
+        }
         res.json(result);
 
     } catch (error) {
@@ -206,7 +254,11 @@ app.post('/api/analyze-block', upload.fields([
 
         // Return the first new file
         const data = await readFilePromise(path.join(outDir, newFiles[0]), 'utf8');
-        res.json(JSON.parse(data));
+        try {
+            res.json(JSON.parse(data));
+        } catch (e) {
+            return res.status(500).json({ ok: false, error: "Invalid JSON in output file" });
+        }
 
     } catch (error) {
         res.status(500).json({
