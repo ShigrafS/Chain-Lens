@@ -35,10 +35,38 @@ const BlockView: React.FC = () => {
                 throw new Error(data.error || "Block analysis failed");
             }
 
-            setResult(data);
+            const jobId = data.jobId;
+
+            const pollJob = async () => {
+                try {
+                    const pollRes = await fetch(`/api/jobs/${jobId}`);
+
+                    if (!pollRes.ok) {
+                        const errData = await pollRes.json().catch(() => ({}));
+                        throw new Error(errData.error || "Job polling failed");
+                    }
+
+                    const pollData = await pollRes.json();
+
+                    if (pollData && pollData.status === 'processing') {
+                        setTimeout(pollJob, 3000);
+                    } else if (pollData && pollData.block_header) {
+                        setResult(pollData);
+                        setLoading(false);
+                    } else {
+                        throw new Error("Unexpected response during polling");
+                    }
+                } catch (err: any) {
+                    setError(err.message);
+                    setLoading(false);
+                }
+            };
+
+            // start polling
+            pollJob();
+
         } catch (err: any) {
             setError(err.message);
-        } finally {
             setLoading(false);
         }
     };
