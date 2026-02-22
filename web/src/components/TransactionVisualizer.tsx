@@ -32,12 +32,12 @@ const TransactionVisualizer: React.FC<Props> = ({ data, embedded = false }) => {
                     {tx.txid}
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '15px', marginTop: '10px' }}>
-                    {isCoinbase && <Badge label="Coinbase" color="#6610f2" />}
-                    <Badge label={tx.segwit_savings ? "SegWit" : "Legacy"} color="#007bff" />
-                    <Badge label={`Fee: ${fee.toLocaleString()} sats`} color="#f7931a" />
-                    <Badge label={`${tx.fee_rate_sat_vb} sat/vB`} color="#28a745" />
-                    <Badge label={`${tx.vin.length} Inputs`} color="#6c757d" />
-                    <Badge label={`${tx.vout.length} Outputs`} color="#6c757d" />
+                    {isCoinbase && <Badge label="Coinbase" color="#6610f2" title="Coinbase: The first transaction in a block, creating new bitcoin." />}
+                    <Badge label={tx.segwit_savings ? "SegWit" : "Legacy"} color="#007bff" title="SegWit: Segregated Witness separates signature data to save block space." />
+                    <Badge label={`Fee: ${fee.toLocaleString()} sats`} color="#f7931a" title="fee: The amount claimed by the miner (total inputs minus outputs)." />
+                    <Badge label={`${tx.fee_rate_sat_vb} sat/vB`} color="#28a745" title="vbytes: Virtual bytes (vB) calculate transaction weight for fees per BIP141." />
+                    <Badge label={`${tx.vin.length} Inputs`} color="#6c757d" title="input: The existing UTXOs being spent in this transaction." />
+                    <Badge label={`${tx.vout.length} Outputs`} color="#6c757d" title="output: The newly created UTXOs receiving funds." />
                 </div>
                 {isRBF && <div style={{ color: '#856404', backgroundColor: '#fff3cd', padding: '10px', borderRadius: '4px', marginTop: '10px' }}>
                     ⚠ This transaction is replaceable (RBF enabled).
@@ -72,7 +72,7 @@ const TransactionVisualizer: React.FC<Props> = ({ data, embedded = false }) => {
                                 <div className="flow-amount">{out.value_sats.toLocaleString()} sats</div>
                                 <div className="flow-address">{out.address || "Unknown"}</div>
                                 <div className="flow-type">{out.script_type}</div>
-                                {out.op_return_data_utf8 && <div className="flow-opreturn">Matches: {out.op_return_data_utf8}</div>}
+                                {out.op_return_data_utf8 && <div className="flow-opreturn" title="OP_RETURN: A script type used to store arbitrary data on the blockchain.">Matches: {out.op_return_data_utf8}</div>}
                             </div>
                         ))}
                         {fee > 0 && <div className="flow-item fee">
@@ -145,8 +145,8 @@ const TransactionVisualizer: React.FC<Props> = ({ data, embedded = false }) => {
     );
 };
 
-const Badge = ({ label, color }: { label: string, color: string }) => (
-    <span className="badge" style={{ backgroundColor: color }}>{label}</span>
+const Badge = ({ label, color, title }: { label: string, color: string, title?: string }) => (
+    <span className="badge" style={{ backgroundColor: color }} title={title}>{label}</span>
 );
 
 export default TransactionVisualizer;
