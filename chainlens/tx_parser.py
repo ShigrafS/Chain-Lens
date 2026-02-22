@@ -432,7 +432,7 @@ class Transaction:
                      
                 for _ in range(witness_count):
                     item_len = read_varint(stream)
-                    if item_len > 1_000_000: # Max witness item size (Phase 7: 1MB limit)
+                    if item_len > 4_000_000: # Max witness item size (Phase 7: approx 4MB theoretical limit for Inscriptions)
                         raise InvalidTransactionError("Witness item too large")
                         
                     item = read_bytes(stream, item_len)
