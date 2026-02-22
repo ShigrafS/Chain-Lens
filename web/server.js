@@ -40,59 +40,80 @@ const MAX_CONCURRENT = 4;
 let activeProcesses = 0;
 
 // Helper to run CLI
-async function runChainLensCLI(args) {
+function runChainLensCLI(args) {
     if (activeProcesses >= MAX_CONCURRENT) {
-        throw new Error("Server busy: too many concurrent requests");
+        return Promise.reject(new Error("Server busy: too many concurrent requests"));
     }
 
     activeProcesses++;
     const cliPath = path.resolve(__dirname, '..');
-    // We assume python is in path, and we run from the project root
-    // Wrap args in quotes? No, args string is constructed by caller.
-    const command = `python -m chainlens.cli ${args}`;
 
-    try {
-        const { stdout, stderr } = await execPromise(command, {
-            cwd: cliPath,
-            maxBuffer: 50 * 1024 * 1024, // 50MB buffer to prevent process killing on verbose stderr
-            timeout: 600000 // 10 minute timeout
+    return new Promise((resolve, reject) => {
+        const { spawn } = require('child_process');
+
+        let pyArgs = ['-m', 'chainlens.cli'];
+        if (Array.isArray(args)) {
+            pyArgs = pyArgs.concat(args);
+        } else {
+            pyArgs.push(args); // fallback
+        }
+
+        const py = spawn('python', pyArgs, { cwd: cliPath });
+
+        let stdoutData = '';
+        let stderrData = '';
+
+        py.stdout.on('data', (data) => {
+            stdoutData += data.toString();
         });
 
-        // Check for CLI errors in stderr usually requires exit code check, 
-        // but execPromise throws if exit code != 0.
-        // So if we are here, exit code is 0.
+        py.stderr.on('data', (data) => {
+            stderrData += data.toString();
+        });
 
-        if (stderr && !stderr.includes("Analysis complete")) {
-            // Log stderr but don't leak it in error unless critical
-            console.error('CLI Stderr:', stderr);
-        }
+        const timer = setTimeout(() => {
+            py.kill('SIGKILL');
+            activeProcesses--;
+            reject(new Error("CLI execution timeout"));
+        }, 600000); // 10 minutes limit
 
-        // Analyze output constraints (Backend Invalid JSON Handling)
-        if (stdout.trim().length > 0 && !args.includes("--block")) {
-            try {
-                // Just validation, actual parsing happens in route
-                JSON.parse(stdout);
-            } catch (e) {
-                throw new Error("Invalid JSON from backend");
+        py.on('close', (code) => {
+            clearTimeout(timer);
+            activeProcesses--;
+
+            if (code !== 0) {
+                // Return payload on failure instead of masking it natively behind node commands
+                if (stdoutData.trim().startsWith('{')) {
+                    reject(new Error(`CLI Python Error: ${stdoutData.trim()}`));
+                } else {
+                    reject(new Error(`CLI execution failed with code ${code}. Stderr: ${stderrData.substring(0, 200)} | Stdout: ${stdoutData.substring(0, 200)}`));
+                }
+                return;
             }
-        }
 
-        return stdout;
-    } catch (error) {
-        // Sanitize error message
-        console.error('CLI Error:', error);
-        if (error.stderr) console.error('CLI Stderr:', error.stderr);
+            // Success
+            if (stderrData) {
+                console.warn('CLI Stderr:', stderrData.substring(0, 300));
+            }
 
-        if (error.message.includes("Server busy")) throw error;
-        if (error.message.includes("Invalid JSON") || error.message.includes("timeout")) throw error;
+            if (stdoutData.trim().length > 0 && !pyArgs.includes("--block")) {
+                try {
+                    JSON.parse(stdoutData.trim());
+                } catch (e) {
+                    reject(new Error("Invalid JSON from backend"));
+                    return;
+                }
+            }
 
-        // If exec failed (non-zero exit), error.message contains command and stderr.
-        // We should return a generic error or the stderr if safe.
-        // Let's return generic.
-        throw new Error(`CLI execution failed: ${error.stderr ? error.stderr.substring(0, 100) : error.message.substring(0, 100)}`);
-    } finally {
-        activeProcesses--;
-    }
+            resolve(stdoutData);
+        });
+
+        py.on('error', (err) => {
+            clearTimeout(timer);
+            activeProcesses--;
+            reject(err);
+        });
+    });
 }
 
 // 1. Health Endpoint
@@ -123,7 +144,7 @@ app.post('/api/analyze', async (req, res) => {
         // Note: CLI takes fixture path. Relative to project root, fixture is inside web/uploads
         // But we run CLI from project root, so path should be "web/uploads/..."
         const cliInputPath = path.join('web', 'uploads', tempFileName);
-        const output = await runChainLensCLI(cliInputPath);
+        const output = await runChainLensCLI([cliInputPath]);
 
         // Parse output
         let result;
@@ -206,8 +227,11 @@ app.post('/api/analyze-block', upload.fields([
         // Let's just create a unique output dir for this request? 
         // CLI hardcodes "out/".
 
-        // Let's try to pass arguments to CLI.
-        const cliArgs = `--block "${blkPath}" "${revPath}" "${xorPath}"`;
+        const cliArgs = ['--block', blkPath];
+        if (revPath || xorPath) {
+            cliArgs.push(revPath || ""); // Empty string if rev is missing but xor is present
+            if (xorPath) cliArgs.push(xorPath);
+        }
 
         // We need to capture the output file.
         // Since CLI might process multiple blocks, we just take the first one?
