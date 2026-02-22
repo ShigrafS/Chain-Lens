@@ -15,7 +15,7 @@ def main():
     args = parser.parse_args()
 
     if args.block:
-        # Block Mode
+        # block Mode
         blk_path, rev_path, xor_path = args.block
         import os
         import signal
@@ -27,7 +27,7 @@ def main():
             signal.signal(signal.SIGALRM, timeout_handler)
             signal.alarm(120)  # 2 minutes
         
-        # Memory Bomb Protection
+        # memory Bomb Protection
         if rev_path and os.path.exists(rev_path):
             if os.path.getsize(rev_path) > 32_000_000:
                 print(json.dumps({"ok": False, "error": {"code": "INVALID_UNDO_DATA", "message": "Undo file too large"}}))
@@ -46,18 +46,18 @@ def main():
             
             for i, block in enumerate(results):
                     
-                # We need to construct the JSON output similar to tx mode but for the whole block
-                # Reuse logic? We can extract logic to a helper, but for now let's inline or use a local helper.
+                # we need to construct the JSON output similar to tx mode but for the whole block
+                # reuse logic? We can extract logic to a helper, but for now let's inline or use a local helper
                 
                 tx_list = []
                 for tx in block.transactions:
-                    # Input details
+                    # input details
                     input_details = []
                     rbf = False
                     total_in = 0
                     
                     for i, inp in enumerate(tx.inputs):
-                        # Calculate input value if available
+                        # calculate input value if available
                         if inp.prevout:
                             total_in += inp.prevout.value
                             
@@ -87,7 +87,7 @@ def main():
                             }
                         input_details.append(item)
 
-                    # Output details
+                    # output details
                     output_details = []
                     total_out = 0
                     warnings = []
@@ -115,14 +115,14 @@ def main():
                              o_item["op_return_protocol"] = parsed.op_return_protocol
                         output_details.append(o_item)
                         
-                    # Fee
+                    # fee
                     fee = 0
                     fee_rate = 0
-                    # Skip fee/rbf for coinbase
+                    # skip fee/rbf for coinbase
                     is_coinbase = (len(tx.inputs) == 1 and tx.inputs[0].txid == "00"*32)
                     
                     if not is_coinbase:
-                        # Fee valid only if all inputs have value
+                        # fee valid only if all inputs have value
                         if all(inp.prevout for inp in tx.inputs):
                             fee = total_in - total_out
                             if tx.vbytes > 0: fee_rate = fee / tx.vbytes
@@ -130,18 +130,18 @@ def main():
                             if fee > 1_000_000 or fee_rate > 200:
                                 if "HIGH_FEE" not in warnings: warnings.append("HIGH_FEE")
                         else:
-                            # Missing input data
+                            # missing input data
                             pass
                     
                     if rbf and not is_coinbase:
                         if "RBF_SIGNALING" not in warnings: warnings.append("RBF_SIGNALING")
 
-                    # Locktime
+                    # locktime
                     lt_type = "none"
                     if tx.locktime > 0:
                         lt_type = "block_height" if tx.locktime < 500000000 else "unix_timestamp"
 
-                    # Segwit savings
+                    # segwit savings
                     segwit_savings = None
                     if tx.is_segwit and not is_coinbase:
                          weight_legacy = tx.size_bytes * 4
@@ -178,7 +178,7 @@ def main():
                     }
                     tx_list.append(tx_obj)
                 
-                # Coinbase extraction
+                # coinbase extraction
                 coinbase_tx = tx_list[0] if tx_list else None
                 
                 out_json = {
@@ -203,7 +203,7 @@ def main():
                     out_json["ok"] = False
                     out_json["error"] = {"code": "MERKLE_MISMATCH", "message": f"Calculated {block.calculated_merkle_root} != {block.header.merkle_root}"}
 
-                # Write to file (Atomic)
+                # write to file (Atomic)
                 fname = f"out/{block.header.hash}.json"
                 temp_fname = f"out/{block.header.hash}.json.tmp"
                 with open(temp_fname, 'w') as f_out:
@@ -219,7 +219,7 @@ def main():
             print(json.dumps({"ok": False, "error": {"code": e.code, "message": e.message}}))
             sys.exit(1)
         except Exception as e:
-            # Catch-all: Never leak traceback. Assume malformed parsing.
+            # catch-all: Never leak traceback. Assume malformed parsing
             import traceback
             print(f"DEBUG: {traceback.format_exc()}", file=sys.stderr)
             print(json.dumps({"ok": False, "error": {"code": "INVALID_UNDO_DATA", "message": "Malformed block/undo data"}}))
@@ -237,7 +237,7 @@ def main():
         if not raw_tx:
             raise ChainLensError("INVALID_FIXTURE", "Missing raw_tx")
             
-        # Safety: Validate Hex
+        # safety: Validate Hex
         if len(raw_tx) == 0:
              raise ChainLensError("INVALID_HEX", "Empty transaction hex")
         if len(raw_tx) % 2 != 0:
@@ -246,18 +246,18 @@ def main():
              raise ChainLensError("TX_TOO_LARGE", "Transaction exceeds 1MB limit")
              
         try:
-            # Check for non-hex chars by trying to decode
+            # check for non-hex chars by trying to decode
             bytes.fromhex(raw_tx)
         except ValueError:
             raise ChainLensError("INVALID_HEX", "Invalid hex characters")
 
         tx = Transaction.from_hex(raw_tx)
         
-        # Map prevouts to inputs
+        # map prevouts to inputs
         prevouts_map = {}
         if "prevouts" in fixture_data:
             for p in fixture_data["prevouts"]:
-                # Normalize key
+                # normalize key
                 k = f"{p['txid']}:{p['vout']}"
                 prevouts_map[k] = p
 
@@ -267,19 +267,19 @@ def main():
         rbf_signaling = False
         
         for i, inp in enumerate(tx.inputs):
-            # Link prevout
+            # link prevout
             k = f"{inp.txid}:{inp.vout}"
             p_data = prevouts_map.get(k)
             
-            # If explicit previous output data is found, create a dummy TxOut for classification
+            # if explicit previous output data is found, create a dummy TxOut for classification
             if p_data:
-                # Keys from fixture_data["prevouts"] items:
-                # "value_sats" and "script_pubkey_hex" are standard based on inspection.
+                # keys from fixture_data["prevouts"] items:
+                # "value_sats" and "script_pubkey_hex" are standard based on inspection
                 
                 val = p_data.get("value_sats")
                 if val is None:
-                    # Fallback to "value" (BTC to sats?) or "amount"
-                    # Given the ambiguity, let's prefer value_sats.
+                    # fallback to "value" (BTC to sats?) or "amount"
+                    # given the ambiguity, let's prefer value_sats
                     v = p_data.get("value")
                     if isinstance(v, float): val = int(v * 100_000_000)
                     elif isinstance(v, int): val = v
@@ -289,40 +289,40 @@ def main():
                 if not spk_hex:
                      spk_hex = p_data.get("scriptPubKey")
                 
-                # Nested fallback
+                # nested fallback
                 if not spk_hex and "prevout" in p_data:
-                     # Nested format?
+                     # nested format?
                      spk_hex = p_data["prevout"].get("script_pubkey_hex") or p_data["prevout"].get("scriptPubKey")
                      # value?
                      v = p_data["prevout"].get("value_sats")
                      if v is None: v = p_data["prevout"].get("value", 0)
                      val = v
                 
-                # Create dummy TxOut object for the input's prevout
+                # create dummy TxOut object for the input's prevout
                 if spk_hex:
                     inp.prevout = TxOut(int(val), bytes.fromhex(spk_hex))
                     total_input_sats += int(val)
                     
-                    # Phase 6: Validation checks requiring prevout
+                    # phase 6: Validation checks requiring prevout
                     # 1. P2SH missing redeemScript
                     prev_spk = inp.prevout.script_pubkey
-                    # We need to know if prevout is P2SH. 
-                    # We can use inp.classify logic or re-parse prev_spk.
-                    # Since we are iterating inputs, we can check here.
-                    # But classify() does some of this.
-                    # Let's use simple hex checks or helper.
+                    # we need to know if prevout is P2SH
+                    # we can use inp.classify logic or re-parse prev_spk
+                    # since we are iterating inputs, we can check here
+                    # but classify() does some of this
+                    # let's use simple hex checks or helper
                     
                     # P2SH pattern: A9 14 <20-byte-hash> 87
                     is_p2sh = (len(prev_spk) == 23 and prev_spk[0] == 0xa9 and prev_spk[22] == 0x87)
                     if is_p2sh:
-                        # Check script_sig for redeem script.
-                        # P2SH inputs MUST have scriptSig (cannot be empty).
+                        # check script_sig for redeem script
+                        # P2SH inputs MUST have scriptSig (cannot be empty)
                         if not inp.script_sig:
-                             # This is hard reject? "raise ChainLensError"
+                             # this is hard reject? "raise ChainLensError"
                              raise ChainLensError("P2SH_MISSING_REDEEMSCRIPT", "P2SH input missing redeemScript")
                         
-                        # Phase 7: Validate RedeemScript
-                        # Extract last push
+                        # phase 7: Validate RedeemScript
+                        # extract last push
                         from .tx_parser import parse_script
                         parsed = parse_script(inp.script_sig)
                         if not parsed.pushes:
@@ -330,14 +330,14 @@ def main():
                         
                         redeem_script = parsed.pushes[-1]
                         
-                        # Validate it parses as valid script
+                        # validate it parses as valid script
                         try:
                              from .tx_parser import parse_script
                              rs_parsed = parse_script(redeem_script)
                         except Exception:
                              raise ChainLensError("MALFORMED_REDEEMSCRIPT", "Malformed redeemScript")
                              
-                        # Nested SegWit Detection
+                        # nested SegWit Detection
                         # 0 <20-byte> -> P2SH-P2WPKH
                         # 0 <32-byte> -> P2SH-P2WSH
                         if rs_parsed.asm.startswith("OP_0 OP_PUSHBYTES_20"):
@@ -370,50 +370,50 @@ def main():
                         
                         stack = list(inp.witness)
                         
-                        # Annex Detection (BIP341)
+                        # annex Detection (BIP341)
                         # "If there are at least two witness elements, and the first byte of the last element is 0x50"
                         if len(stack) >= 2 and len(stack[-1]) > 0 and stack[-1][0] == 0x50:
-                             stack.pop() # Remove Annex
+                             stack.pop() # remove Annex
                              
-                        # Key-Path vs Script-Path
+                        # key-Path vs Script-Path
                         if len(stack) == 1:
-                             # Key-Path (Signature)
+                             # key-Path (Signature)
                              parsed.script_type = "p2tr_keypath"
                         elif len(stack) >= 2:
-                             # Script-Path
+                             # script-Path
                              parsed.script_type = "p2tr_scriptpath"
                              
                              control_block = stack[-1]
                              
-                             # Rule: Control block length validation
-                             # Length = 33 + 32*m
+                             # rule: Control block length validation
+                             # length = 33 + 32*m
                              if len(control_block) < 33:
                                   raise ChainLensError("INVALID_CONTROL_BLOCK", "Control block too short")
                              if (len(control_block) - 33) % 32 != 0:
                                   raise ChainLensError("INVALID_CONTROL_BLOCK", "Invalid control block length")
                                   
-                             # Rule: Parity check? (Implicit in length usually, but first byte holds version/parity)
-                             # Leaf version = control_block[0] & 0xfe
-                             # Parity = control_block[0] & 1
+                             # rule: Parity check? (Implicit in length usually, but first byte holds version/parity)
+                             # leaf version = control_block[0] & 0xfe
+                             # parity = control_block[0] & 1
                              
                         else:
-                             # 0 items? Already returned WITNESS_MISSING if initial witness was empty.
-                             # But if we had Annex and 0 items left? (e.g. just Annex?)
-                             # Then initial len was 1.
-                             # If Annex is present, len must be at least 2?
-                             # BIP341: "If there are at least two witness elements..." for Annex.
-                             # If len=1, it's treated as keypath sig (even if starts with 0x50? No, sig can start with 0x50).
-                             # So strict Annex check requires len >= 2.
-                             # If left with 0 items after pop? Impossible if initial >= 2.
-                             # Wait, if init=1, we don't pop. len=1 -> Keypath.
-                             # If init=2, last is 0x50 -> pop. len=1 -> Keypath.
-                             # If init=2, last is NOT 0x50 -> len=2 -> Scriptpath.
+                             # 0 items? Already returned WITNESS_MISSING if initial witness was empty
+                             # but if we had Annex and 0 items left? (e.g. just Annex?)
+                             # then initial len was 1
+                             # if Annex is present, len must be at least 2?
+                             # BIP341: "If there are at least two witness elements..." for Annex
+                             # if len=1, it's treated as keypath sig (even if starts with 0x50? No, sig can start with 0x50)
+                             # so strict Annex check requires len >= 2
+                             # if left with 0 items after pop? Impossible if initial >= 2
+                             # wait, if init=1, we don't pop. len=1 -> Keypath
+                             # if init=2, last is 0x50 -> pop. len=1 -> Keypath
+                             # if init=2, last is NOT 0x50 -> len=2 -> Scriptpath
                              pass
             
-            # Analyze input (script, rbf)
+            # analyze input (script, rbf)
             parsed = inp.classify()
             
-            # Incorporate script warnings (e.g. non-minimal push)
+            # incorporate script warnings (e.g. non-minimal push)
             for w in parsed.warnings:
                  if w not in warnings: warnings.append(w)
             
@@ -449,22 +449,22 @@ def main():
         output_details = []
         warnings = []
         
-        # Phase 6: Locktime Warning
+        # phase 6: Locktime Warning
         all_final = all(inp.sequence == 0xffffffff for inp in tx.inputs)
         if tx.locktime == 0 and not all_final:
              if "NONFINAL_SEQUENCE_WITH_ZERO_LOCKTIME" not in warnings:
                  warnings.append("NONFINAL_SEQUENCE_WITH_ZERO_LOCKTIME")
 
-        # Phase 6: P2TR Dust Thresholds & OP_RETURN Check
+        # phase 6: P2TR Dust Thresholds & OP_RETURN Check
         for i, out in enumerate(tx.outputs):
             total_output_sats += out.value
             parsed = out.classify()
             
-            # Incorporate script warnings
+            # incorporate script warnings
             for w in parsed.warnings:
                  if w not in warnings: warnings.append(w)
             
-            # Dust check
+            # dust check
             dust_threshold = 546
             if parsed.script_type == "p2tr":
                 dust_threshold = 330
@@ -475,14 +475,14 @@ def main():
             # OP_RETURN non-push check (implied by classify but let's be explicit if needed)
             # stored in parsed.asm if simplistic, but we need to check raw script
             if parsed.script_type == "op_return":
-                 # Check strict: OP_RETURN then only pushes.
+                 # check strict: OP_RETURN then only pushes
                  # parse_script handles this but we requested explicit error? 
-                 # "Reject invalid structure". 
-                 # We can check this by re-parsing or trusting classify?
-                 # Let's trust classify for now, or add a specific check here?
-                 # The requirement says "Reject". So should be in tx_parser ideally.
-                 # But let's check here for "Non-push opcode after OP_RETURN".
-                 # Actually, `parse_script` already iterates.
+                 # "Reject invalid structure"
+                 # we can check this by re-parsing or trusting classify?
+                 # let's trust classify for now, or add a specific check here?
+                 # the requirement says "Reject". So should be in tx_parser ideally
+                 # but let's check here for "Non-push opcode after OP_RETURN"
+                 # actually, `parse_script` already iterates
                  pass
 
             if parsed.script_type == "unknown":
@@ -511,32 +511,32 @@ def main():
         if tx.vbytes > 0:
             fee_rate = fee_sats / tx.vbytes
 
-        # Warn High Fee
+        # warn High Fee
         if fee_sats > 1_000_000 or fee_rate > 200:
             if "HIGH_FEE" not in warnings: warnings.append("HIGH_FEE")
         
         if rbf_signaling:
              if "RBF_SIGNALING" not in warnings: warnings.append("RBF_SIGNALING")
 
-        # Segwit Savings
+        # segwit Savings
         segwit_savings = None
         if tx.is_segwit:
-             # Calculate legacy weight by assuming witness data was serialized sequentially
+             # calculate legacy weight by assuming witness data was serialized sequentially
              weight_legacy = tx.size_bytes * 4
              weight_actual = tx.weight
              savings = weight_legacy - weight_actual
              pct = (savings / weight_legacy) * 100
              segwit_savings = {
-                 "witness_bytes": tx.size_bytes - len(tx.serialize(include_witness=False)), # Approx
+                 "witness_bytes": tx.size_bytes - len(tx.serialize(include_witness=False)), # approx
                  "non_witness_bytes": len(tx.serialize(include_witness=False)),
                  "total_bytes": tx.size_bytes,
                  "weight_actual": weight_actual,
                  "weight_if_legacy": weight_legacy,
-                 "savings_sats": int(savings / 4 * fee_rate) if fee_rate else 0, # Estimated
+                 "savings_sats": int(savings / 4 * fee_rate) if fee_rate else 0, # estimated
                  "savings_pct": round(pct, 2)
              }
         
-        # Locktime analysis
+        # locktime analysis
         lt_type = "none"
         if tx.locktime > 0:
             if tx.locktime < 500000000:

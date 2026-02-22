@@ -26,10 +26,10 @@ class BlockHeader:
         start = stream.tell()
         header_bytes = read_bytes(stream, 80)
         
-        # Hash is double-sha256 of the 80-byte header
+        # get hash from the 80 header bytes
         block_hash = double_sha256(header_bytes)[::-1].hex()
         
-        # Parse fields
+        # grab fields
         s = io.BytesIO(header_bytes)
         version = int.from_bytes(read_bytes(s, 4), 'little')
         prev_hash = read_bytes(s, 32)[::-1].hex()
@@ -43,7 +43,7 @@ class BlockHeader:
 # --- Undo Parsing Helpers ---
 
 def decompress_amount(n: int) -> int:
-    # Based on Bitcoin Core CCompressor::DecompressAmount
+    # uncompress amount (like bitcoin core does)
     if n == 0: return 0
     n -= 1
     e = n % 10
@@ -61,7 +61,7 @@ def decompress_amount(n: int) -> int:
     return amount
 
 def decompress_script(stream: BinaryIO) -> bytes:
-    # Bitcoin Core DecompressScript
+    # bitcoin Core DecompressScript
     code = read_varint_base128(stream)
     if code == 0x00: # P2PKH
         h = read_bytes(stream, 20)
@@ -69,12 +69,12 @@ def decompress_script(stream: BinaryIO) -> bytes:
     elif code == 0x01: # P2SH
         h = read_bytes(stream, 20)
         return b'\xa9\x14' + h + b'\x87'
-    elif code in (0x02, 0x03): # P2PK compressed
+    elif code in (0x02, 0x03): # compressed p2pk
         h = read_bytes(stream, 32)
         return b'\x21' + bytes([code]) + h + b'\xac' 
-    elif code in (0x04, 0x05): # P2PK uncompressed
+    elif code in (0x04, 0x05): # uncompressed p2pk
         h = read_bytes(stream, 32)
-        return b'' # Placeholder if complex
+        return b'' # todo: complex stuff
     
     length = code - 6
     if length < 0: raise ChainLensError("INVALID_UNDO_DATA", f"Invalid script compression code: {code}")
@@ -104,13 +104,13 @@ class Block:
         for i, tx in enumerate(self.transactions):
             total_weight += tx.weight
             
-            # Outputs stats
+            # outputs stats
             for out in tx.outputs:
                 parsed = out.classify()
                 st = parsed.script_type
                 script_types[st] = script_types.get(st, 0) + 1
             
-            # Fees (skip coinbase)
+            # fees (skip coinbase)
             if i > 0:
                 input_val = 0
                 all_inputs_have_prevout = True
@@ -169,7 +169,7 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
             with open(xor_path, 'rb') as f: xor_key = f.read()
         except FileNotFoundError: pass
 
-    # Wrapper for XorFile
+    # wrapper for XorFile
     class XorFileReader:
         def __init__(self, path, key):
             is_gz = False
@@ -192,14 +192,14 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
             chunk_len = len(data)
             klen = len(self.key)
             
-            # Setup translation tables once and cache them
+            # setup translation tables once and cache them
             if not hasattr(self, '_tables'):
                 self._tables = [bytes(b ^ k for b in range(256)) for k in self.key]
             
-            # Fast XOR using native C translate and slice assignment
+            # fast XOR using native C translate and slice assignment
             res = bytearray(chunk_len)
             for i in range(klen):
-                # Calculate the effective offset for this slice based on self.pos
+                # calculate the effective offset for this slice based on self.pos
                 key_idx = (self.pos + i) % klen
                 res[i::klen] = data[i::klen].translate(self._tables[key_idx])
             
@@ -247,23 +247,23 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                 except Exception as e:
                     raise InvalidBlockError(f"Error deserializing transaction: {e}")
 
-            # Phase 7: Trailing Garbage detection within block_data?
-            # Transaction.deserialize reads from stream.
-            # If stream has bytes left after transactions?
+            # phase 7: Trailing Garbage detection within block_data?
+            # transaction.deserialize reads from stream
+            # if stream has bytes left after transactions?
             if stream.tell() != len(block_data):
                  raise InvalidBlockError("Trailing garbage after transactions in block")
 
             block = Block(header, txs)
             
-            # Phase 6: Single Coinbase Rule
+            # phase 6: Single Coinbase Rule
             if not txs:
-                 pass # Empty block? Invalid.
+                 pass # empty block? Invalid
             else:
                  is_coinbase = (len(txs[0].inputs) == 1 and txs[0].inputs[0].txid == "00"*32 and txs[0].inputs[0].vout == 0xffffffff)
                  if not is_coinbase:
                       raise InvalidBlockError("First transaction must be coinbase")
                  
-            # Phase 7: Coinbase Script Min Size
+            # phase 7: Coinbase Script Min Size
             # "Reject if len(coinbase_script) < 2"
             cb_script = txs[0].inputs[0].script_sig
             if len(cb_script) < 2:
@@ -277,7 +277,7 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
 
             # UNDO DATA
             if u_chk:
-                # To handle completely desynced blocks/rev files natively from fixtures without failing 
+                # to handle completely desynced blocks/rev files natively from fixtures without failing
                 if not hasattr(u_chk, 'all_blobs_loaded'):
                     u_chk.all_blobs_loaded = True
                     u_chk.blobs = []
@@ -308,16 +308,16 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                          continue
                          
                     if num_tx_undos == target_tx_count:
-                         # Once correct block-level undo is selected, transaction-level mapping is purely positional.
+                         # once correct block-level undo is selected, transaction-level mapping is purely positional
                          matched_blob = blob
                          matched_idx = idx
                          break
                               
                 if matched_blob is not None:
-                    # Remove it so we don't scan it again
+                    # remove it so we don't scan it again
                     u_chk.blobs.pop(matched_idx)
                     
-                    # Parse explicitly from matched blob
+                    # parse explicitly from matched blob
                     us = SafeReader(matched_blob)
                     num_tx_undos = read_varint(us)
                     
@@ -332,7 +332,7 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                                 
                         for i in range(num_coins):
                             if i < len(tx.inputs):
-                                # Parse Coin
+                                # parse Coin
                                 code = read_varint_base128(us)
                                 height = code >> 1
                                 is_coinbase = (code & 1) != 0
@@ -349,10 +349,10 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                                 
                         tx_idx += 1
 
-            # Finalize Block
+            # finalize Block
             block.calculate_stats()
             
-            # Verify Merkle
+            # check Merkle
             tx_hashes = [bytes.fromhex(t.txid)[::-1] for t in block.transactions]
             calc_root = merkle_root(tx_hashes)
             

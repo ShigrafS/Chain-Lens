@@ -4,12 +4,12 @@ import json
 
 success = 0
 for i in range(10):
-    # We need a valid block so it actually reaches the undo parser
-    # Let's just use the existing block fixture, and a fuzzed undo file
+    # we need a valid block so it actually reaches the undo parser
+    # let's just use the existing block fixture, and a fuzzed undo file
     import shutil
     
-    # We create random undo data
-    rev_data = os.urandom(50000) # Big chunks of random bytes
+    # we create random undo data
+    rev_data = os.urandom(50000) # big chunks of random bytes
     with open('fuzz_rev.dat', 'wb') as f:
         f.write(rev_data)
         
@@ -17,8 +17,8 @@ for i in range(10):
     
     result = subprocess.run(cmd, capture_output=True, text=True)
     
-    # The CLI must exit 1 (or 0 if somehow valid, which is statistically impossible)
-    # The output MUST be a valid JSON with "ok": false
+    # the CLI must exit 1 (or 0 if somehow valid, which is statistically impossible)
+    # the output MUST be a valid JSON with "ok": false
     try:
         if not result.stdout.strip():
             print(f"Failed iter {i}: Empty stdout. Stderr: {result.stderr}")
@@ -33,7 +33,7 @@ for i in range(10):
             print(f"Failed iter {i}: No error object")
             break
             
-        # Ensure no traceback leaked in stdout or stderr
+        # ensure no traceback leaked in stdout or stderr
         if "Traceback" in result.stdout or "Traceback" in result.stderr:
              print(f"Failed iter {i}: Traceback leaked!")
              break
@@ -49,6 +49,6 @@ if success == 10:
 else:
     print(f"FUZZ_FAILED: Survived {success}/10")
 
-# Cleanup
+# cleanup
 if os.path.exists('fuzz_rev.dat'):
     os.remove('fuzz_rev.dat')

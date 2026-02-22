@@ -8,26 +8,26 @@ from chainlens.errors import InvalidTransactionError, ChainLensError
 class TestAdvancedSafety(unittest.TestCase):
     
     def test_duplicate_prevouts(self):
-        # Version(4) + InCount(2) 
-        # In1: TXID(A).. Vout(0).. ScriptLen(0).. Seq(F)
-        # In2: TXID(A).. Vout(0).. ScriptLen(0).. Seq(F)
-        # OutCount(0) + Locktime(0)
+        # version(4) + InCount(2)
+        # in1: TXID(A).. Vout(0).. ScriptLen(0).. Seq(F)
+        # in2: TXID(A).. Vout(0).. ScriptLen(0).. Seq(F)
+        # outCount(0) + Locktime(0)
         
         txid_a = "a" * 64
         txid_bytes = bytes.fromhex(txid_a)[::-1]
         
-        # Construct raw bytes
+        # construct raw bytes
         stream = io.BytesIO()
-        stream.write(int(1).to_bytes(4, 'little')) # Version
+        stream.write(int(1).to_bytes(4, 'little')) # version
         stream.write(b'\x02') # 2 Inputs
         
-        # Input 1
+        # input 1
         stream.write(txid_bytes)
         stream.write(int(0).to_bytes(4, 'little')) # vout 0
         stream.write(b'\x00') # script len 0
         stream.write(b'\xff\xff\xff\xff') # sequence
         
-        # Input 2 (Duplicate)
+        # input 2 (Duplicate)
         stream.write(txid_bytes)
         stream.write(int(0).to_bytes(4, 'little')) # vout 0
         stream.write(b'\x00') # script len 0
@@ -41,12 +41,12 @@ class TestAdvancedSafety(unittest.TestCase):
             Transaction.deserialize(stream)
 
     def test_empty_segwit_witness(self):
-        # SegWit tx with valid marker but valid inputs? 
-        # If I have 1 input, and witness parsed has 0 items.
+        # segWit tx with valid marker but valid inputs?
+        # if I have 1 input, and witness parsed has 0 items
         
         stream = io.BytesIO()
         stream.write(int(1).to_bytes(4, 'little'))
-        stream.write(b'\x00\x01') # Marker
+        stream.write(b'\x00\x01') # marker
         
         stream.write(b'\x01') # 1 Input
         stream.write(bytes.fromhex("a"*64))
@@ -56,22 +56,22 @@ class TestAdvancedSafety(unittest.TestCase):
         
         stream.write(b'\x00') # 0 Output
         
-        # Witness: 1 input -> count 1
-        stream.write(b'\x01') # Witness count for input 0
+        # witness: 1 input -> count 1
+        stream.write(b'\x01') # witness count for input 0
         stream.write(b'\x00') # 0 items on stack
         
         stream.write(b'\x00\x00\x00\x00') # locktime
         
         stream.seek(0)
-        # Should raise because has_real_witness will be False
+        # should raise because has_real_witness will be False
         with self.assertRaisesRegex(InvalidTransactionError, "SegWit marker present but no witness data"):
             Transaction.deserialize(stream)
             
     def test_infinite_varint(self):
-        # VarInt encoding allows huge integers. 
-        # Python handles arbitrary precision, but we capped it at 64-bit signed max (approx).
+        # varInt encoding allows huge integers
+        # python handles arbitrary precision, but we capped it at 64-bit signed max (approx)
         
-        # Encode a huge varint: FF <8 bytes>
+        # encode a huge varint: FF <8 bytes>
         # FF FFFFFFFFFFFFFFFF -> 2^64-1
         data = b'\xff\xff\xff\xff\xff\xff\xff\xff\xff'
         stream = io.BytesIO(data)
@@ -90,7 +90,7 @@ class TestAdvancedSafety(unittest.TestCase):
         txid = "a" * 64
         hashes = [bytes.fromhex(txid)[::-1]]
         root = merkle_root(hashes)
-        self.assertEqual(root, txid) # Should match exactly
+        self.assertEqual(root, txid) # should match exactly
 
 if __name__ == '__main__':
     unittest.main()

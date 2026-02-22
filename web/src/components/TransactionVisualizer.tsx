@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 
-// Use a simplified type structure for now
+// use a simplified type structure for now
 interface Props {
-    data: any; // Full tx object or result object
+    data: any; // full tx object or result object
     embedded?: boolean;
 }
 
@@ -12,14 +12,14 @@ const TransactionVisualizer: React.FC<Props> = ({ data, embedded = false }) => {
 
     if (!tx) return <div>No transaction data</div>;
 
-    const isCoinbase = tx.vin && tx.vin.length === 1 && tx.vin[0].coinbase; // Adjust check logic based on API
+    const isCoinbase = tx.vin && tx.vin.length === 1 && tx.vin[0].coinbase; // adjust check logic based on API
 
-    // Calculate inputs total
+    // calculate inputs total
     const totalIn = tx.total_input_sats || 0;
     const totalOut = tx.total_output_sats || 0;
     const fee = tx.fee_sats || 0;
 
-    // Check RBF
+    // check RBF
     const isRBF = tx.rbf_signaling;
 
     return (
