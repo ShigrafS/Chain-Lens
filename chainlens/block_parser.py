@@ -192,16 +192,19 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
             chunk_len = len(data)
             klen = len(self.key)
             
-            # Ultra-fast XOR avoiding Python BigInt hanging limits
-            # First, repeat the key to match or exceed the chunk length
-            key_offset = self.pos % klen
-            full_repeats = (chunk_len // klen) + 2
-            repeated_key = (self.key * full_repeats)[key_offset : key_offset + chunk_len]
+            # Setup translation tables once and cache them
+            if not hasattr(self, '_tables'):
+                self._tables = [bytes(b ^ k for b in range(256)) for k in self.key]
             
-            res = bytes(a ^ b for a, b in zip(data, repeated_key))
+            # Fast XOR using native C translate and slice assignment
+            res = bytearray(chunk_len)
+            for i in range(klen):
+                # Calculate the effective offset for this slice based on self.pos
+                key_idx = (self.pos + i) % klen
+                res[i::klen] = data[i::klen].translate(self._tables[key_idx])
             
             self.pos += chunk_len
-            return res
+            return bytes(res)
             
         def close(self):
             self.f.close()
@@ -213,45 +216,21 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
         while True:
             # BLOCK HEADER
             magic = f_chk.read(4)
-            if not magic:
-                break # Clean EOF
-            if len(magic) < 4:
-                # Partial read at EOF? Prompt says "Clean EOF if read fewer than 8 bytes".
-                # But typically magic is 4 bytes. 
-                # If we get partial magic, it's garbage or truncated file.
-                # "If read fewer than 8 bytes at start -> clean EOF" likely means if we can't read a full header_start, treating as EOF is safer than crashing?
-                # But strictly, if we have bytes, they should be valid.
-                # Let's assume if we get 0 bytes -> clean. If we get 1-3 bytes -> Error (Trailing garbage).
-                # But prompt says "Clean EOF Handling... If read fewer than 8 bytes ... Do not error". 
-                # This might be for "trailing zeros" padding in some block files?
-                break 
+            if not magic: break
+            if len(magic) < 4: break 
 
             if magic != b'\xf9\xbe\xb4\xd9':
-                # Skip or raise?
-                # Block parser usually expects synchronized stream.
-                # If we lose sync, we might skip to next magic? 
-                # Simple parser: Raise.
                 raise InvalidBlockError(f"Invalid magic bytes: {magic.hex()}")
 
             size_bytes = f_chk.read(4)
-            if len(size_bytes) < 4:
-                 break # Truncated
+            if len(size_bytes) < 4: break
                  
             block_size = int.from_bytes(size_bytes, 'little')
             
-            # Max block size check (4MB weight, serialized size < 4MB usually, but loose limit 10MB)
-            if block_size > 4_000_000: 
-                 # Could be a large block, but 4MB is standard weight limit.
-                 # Serialized blocks with witness can be close to 4MB.
-                 # Let's start with a safe 8MB sanity check.
-                 pass
-
-            # Read exact block data
             block_data = f_chk.read(block_size)
             if len(block_data) != block_size:
-                 raise InvalidBlockError("Unexpected EOF reading block data (Trailing Garbage / Truncated)")
+                 raise InvalidBlockError("Unexpected EOF reading block data")
                  
-            # Parse block data
             stream = io.BytesIO(block_data)
             header_bytes = read_bytes(stream, 80)
             header = BlockHeader.from_stream(io.BytesIO(header_bytes))
@@ -314,24 +293,54 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                         if len(blob) < u_size: break # Truncated
                         
                         _ = u_chk.read(32) # checksum
-                        u_chk.blobs.append(blob)
-                
-                # Fingerprint matching
+                if not hasattr(u_chk, 'idx_map'):
+                    u_chk.idx_map = {}
+                    for b in u_chk.blobs:
+                        us_temp = SafeReader(b)
+                        try:
+                            count = read_varint(us_temp)
+                            u_chk.idx_map.setdefault(count, []).append(b)
+                        except:
+                            pass
+                            
                 target_tx_count = len(txs) - 1
                 matched_blob = None
                 
-                for blob in u_chk.blobs:
+                candidates = u_chk.idx_map.get(target_tx_count, [])
+                for i, blob in enumerate(candidates):
+                    # Validate that this blob actually matches the inputs structure
                     us = SafeReader(blob)
                     try:
-                        num_tx_undos = read_varint(us)
-                        if num_tx_undos == target_tx_count:
+                        _ = read_varint(us) # skip tx_count
+                        tx_idx = 1
+                        possible = True
+                        for _ in range(target_tx_count):
+                            if tx_idx >= len(txs):
+                                possible = False
+                                break
+                            tx = txs[tx_idx]
+                            num_coins = read_varint(us)
+                            if num_coins != len(tx.inputs):
+                                possible = False
+                                break
+                                
+                            for _ in range(num_coins):
+                                code = read_varint_base128(us)
+                                height = code >> 1
+                                if height > 0: read_varint_base128(us)
+                                read_varint_base128(us) # amt
+                                _ = decompress_script(us)
+                            tx_idx += 1
+                        
+                        if possible:
                             matched_blob = blob
+                            candidates.pop(i)
                             break
                     except:
                         pass
                 
                 if matched_blob:
-                    # Parse from matched blob
+                    # Parse explicitly from matched blob
                     us = SafeReader(matched_blob)
                     num_tx_undos = read_varint(us)
                     tx_idx = 1
@@ -341,8 +350,6 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                         
                         try:
                             num_coins = read_varint(us)
-                            # print(f"tx_idx {tx_idx} | num_coins {num_coins} | inputs {len(tx.inputs)}")
-                            
                             # Strict check: number of prevouts in undo record must match len(tx.inputs)
                             if num_coins != len(tx.inputs):
                                 peek = us.read(20)

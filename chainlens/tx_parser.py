@@ -459,6 +459,11 @@ class Transaction:
         end_pos = stream.tell()
         tx._raw_size = end_pos - start_pos
         
+        # Cache raw byte serialization O(1) representation
+        stream.seek(start_pos)
+        tx._serialized = stream.read(tx._raw_size)
+        stream.seek(end_pos) # reset stream for next tx
+        
         tx.validate()
         
         return tx
@@ -490,6 +495,16 @@ class Transaction:
              pass
 
     def serialize(self, include_witness: bool = True) -> bytes:
+        if include_witness:
+            cached = getattr(self, '_serialized', None)
+            if cached: return cached
+        else:
+            if not getattr(self, 'is_segwit', False):
+                cached = getattr(self, '_serialized', None)
+                if cached: return cached
+            cached_nw = getattr(self, '_serialized_no_witness', None)
+            if cached_nw: return cached_nw
+
         res = self.version.to_bytes(4, 'little')
         if include_witness and self.is_segwit:
             res += b'\x00\x01'
@@ -531,6 +546,10 @@ class Transaction:
                     res += item
 
         res += self.locktime.to_bytes(4, 'little')
+        
+        if not include_witness:
+            self._serialized_no_witness = res
+            
         return res
 
     @property
