@@ -312,6 +312,10 @@ app.use((err, req, res, next) => {
     res.status(500).json({ ok: false, error: err.message || "Internal Server Error" });
 });
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
     console.log(`Server listening on port ${port}`);
 });
+
+// Increase Express default timeout to 15 minutes (default is 2m)
+// This prevents connection drops on massive blocks that natively parse ~150s
+server.setTimeout(15 * 60 * 1000);
