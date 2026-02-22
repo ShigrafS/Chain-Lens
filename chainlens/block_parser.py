@@ -305,8 +305,14 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                     while True:
                         u_meta = u_chk.read(8)
                         if len(u_meta) < 8: break
+                        if u_meta[:4] == b'\x00\x00\x00\x00': break # End of sequence / Padding
+                        
                         u_size = int.from_bytes(u_meta[4:8], 'little')
+                        if u_size == 0 or u_size > 32_000_000: break # Corrupt stream or OOM protection
+                        
                         blob = u_chk.read(u_size)
+                        if len(blob) < u_size: break # Truncated
+                        
                         _ = u_chk.read(32) # checksum
                         u_chk.blobs.append(blob)
                 
