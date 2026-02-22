@@ -13,14 +13,14 @@ interface PrevoutInput {
 const TransactionView: React.FC = () => {
     const [mode, setMode] = useState<InputMode>('rawhex');
 
-    // Fixture mode state
+    // fixture mode state
     const [fixtureJson, setFixtureJson] = useState('');
 
-    // Raw Hex mode state
+    // raw Hex mode state
     const [rawTx, setRawTx] = useState('');
     const [prevouts, setPrevouts] = useState<PrevoutInput[]>([]);
 
-    // Result & UI state
+    // result & UI state
     const [result, setResult] = useState<any>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -33,7 +33,7 @@ const TransactionView: React.FC = () => {
         reader.onload = (event) => {
             try {
                 const content = event.target?.result as string;
-                // Parse it just to validate JSON structure
+                // parse it just to validate JSON structure
                 JSON.parse(content);
                 setFixtureJson(content);
                 setError(null);

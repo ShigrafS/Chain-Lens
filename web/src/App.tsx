@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import './App.css';
 
-// Components
+// components
 import Header from './components/Header.tsx';
 import ModeSelector from './components/ModeSelector.tsx';
 import TransactionView from './components/TransactionView.tsx';

@@ -30,14 +30,14 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
     # 1. Disassemble (ASM)
     ops = []
     warnings = []
-    pushes = [] # Store raw data of pushes
+    pushes = [] # store raw data of pushes
     stream = io.BytesIO(script_bytes)
     while True:
         b = stream.read(1)
         if not b: break
         op = b[0]
         
-        if 0x01 <= op <= 0x4b: # Direct push
+        if 0x01 <= op <= 0x4b: # direct push
             n = op
             data = stream.read(n)
             ops.append(f"OP_PUSHBYTES_{n} {data.hex()}")
@@ -78,11 +78,11 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
     asm = " ".join(ops)
     
     # 2. Classification
-    # We need a robust way to match patterns.
-    # For now, simplistic matching based on standard templates.
+    # we need a robust way to match patterns
+    # for now, simplistic matching based on standard templates
     
     # helper to get raw opcodes without data for matching
-    # actually, pattern matching usually looks at the bytecode structure.
+    # actually, pattern matching usually looks at the bytecode structure
     
     s = script_bytes
     l = len(s)
@@ -123,12 +123,12 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
     # OP_RETURN
     elif l > 0 and s[0] == 0x6a:
         stype = "op_return"
-        # Extract payload
-        # Find all data pushes after OP_RETURN
-        # Re-parse stream to extract pushes specifically
+        # extract payload
+        # find all data pushes after OP_RETURN
+        # re-parse stream to extract pushes specifically
         op_ret_hex = ""
         stream.seek(0)
-        # Skip to OP_RETURN
+        # skip to OP_RETURN
         while True:
             b = stream.read(1)
             if not b: break
@@ -140,7 +140,7 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
             op = b[0]
             data = b""
             if op == 0x00:
-                pass # Extracted as empty push 
+                pass # extracted as empty push
             elif 0x01 <= op <= 0x4b:
                 data = stream.read(op)
             elif op == 0x4c:
@@ -156,12 +156,12 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
                 data = stream.read(n)
             elif 0x4f <= op <= 0x60:
                 # OP_1NEGATE, OP_0, OP_1 - OP_16
-                pass # These push values but have no dedicated payload bytes following them
+                pass # these push values but have no dedicated payload bytes following them
             else:
-                # Non-push opcode in OP_RETURN payload?
-                # "Reject" requirement from Phase 7.
-                # However, historical blocks have strange things. 
-                # Let's not crash the entire parser for it.
+                # non-push opcode in OP_RETURN payload?
+                # "Reject" requirement from Phase 7
+                # however, historical blocks have strange things
+                # let's not crash the entire parser for it
                 pass
 
             op_ret_hex += data.hex()
@@ -174,12 +174,12 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
             op_return_data_utf8=safe_utf8(op_ret_hex),
             op_return_protocol=detect_protocol(op_ret_hex),
             warnings=warnings,
-            pushes=pushes # We need to collect these in the FIRST loop
+            pushes=pushes # we need to collect these in the FIRST loop
         )
 
-    # Input classification (heuristic)
-    # If this logic is used for inputs, we need `witness` to distinguish native vs nested segwit.
-    # For now, this function is generic. We might handle input specific classification in TxIn.
+    # input classification (heuristic)
+    # if this logic is used for inputs, we need `witness` to distinguish native vs nested segwit
+    # for now, this function is generic. We might handle input specific classification in TxIn
 
     return ParsedScript(stype, addr, asm, warnings=warnings, pushes=pushes)
 
@@ -205,28 +205,28 @@ class TxIn:
     sequence: int
     witness: List[bytes] = field(default_factory=list)
     
-    # Enriched fields
+    # enriched fields
     prevout: Optional['TxOut'] = None 
 
     def classify(self) -> ParsedScript:
-        # If coinbase
+        # if coinbase
         if self.txid == "00" * 32 and self.vout == 0xffffffff:
             return ParsedScript("coinbase", None, "OP_0 OP_0") # rough asm, need proper decoding logic later
 
-        # Disassemble script_sig
+        # disassemble script_sig
         parsed_sig = parse_script(self.script_sig)
         asm = parsed_sig.asm
         
         stype = "unknown"
         addr = None
         
-        # We need prevout to know what we are spending
-        # But if we don't have it, we can only guess from script_sig/witness structure
-        # The prompt says "prevouts provides the spent outputs". We will assume we have prevout mapped.
+        # we need prevout to know what we are spending
+        # but if we don't have it, we can only guess from script_sig/witness structure
+        # the prompt says "prevouts provides the spent outputs". We will assume we have prevout mapped
         
         if self.prevout:
             prev_spk = self.prevout.script_pubkey
-            # Check prevout type First?
+            # check prevout type First?
             prev_parsed = parse_script(prev_spk)
             prev_type = prev_parsed.script_type
             
@@ -238,11 +238,11 @@ class TxIn:
                 addr = prev_parsed.address
             elif prev_type == "p2wsh":
                 stype = "p2wsh"
-                addr = prev_parsed.address # This is the address of the SCRIPT, not the spender
+                addr = prev_parsed.address # this is the address of the SCRIPT, not the spender
             elif prev_type == "p2tr":
-                 # Identify keypath vs scriptpath
-                 # If witness has 1 element and it's 64 bytes -> keypath (signature)
-                 # Wait, BIP341 says keypath spend is 1 stack item (sig).
+                 # identify keypath vs scriptpath
+                 # if witness has 1 element and it's 64 bytes -> keypath (signature)
+                 # wait, BIP341 says keypath spend is 1 stack item (sig)
                  if len(self.witness) == 1 and len(self.witness[0]) == 64:
                      stype = "p2tr_keypath"
                  else:
@@ -252,8 +252,8 @@ class TxIn:
                  if not self.script_sig:
                      pass
                  else:
-                     # Validate scriptSig only contains pushes
-                     # parse_script's asm puts one opcode/push per token. If all are pushes, lengths match.
+                     # validate scriptSig only contains pushes
+                     # parse_script's asm puts one opcode/push per token. If all are pushes, lengths match
                      is_push_only = False
                      if parsed_sig.asm:
                          is_push_only = (len(parsed_sig.pushes) == len(parsed_sig.asm.split()))
@@ -264,12 +264,12 @@ class TxIn:
                      if is_push_only and len(parsed_sig.pushes) > 0:
                          redeem_script = parsed_sig.pushes[-1]
                          
-                         # Check if redeemScript hash matches P2SH prevout (0xa9 0x14 <20 bytes> 0x87)
+                         # check if redeemScript hash matches P2SH prevout (0xa9 0x14 <20 bytes> 0x87)
                          if len(prev_spk) == 23 and hash160(redeem_script) != prev_spk[2:22]:
                              parsed_sig.warnings.append("P2SH_REDEEMSCRIPT_HASH_MISMATCH")
                              
-                         # Detect Nested SegWit
-                         # Must be exactly 1 push (the redeem script itself)
+                         # detect Nested SegWit
+                         # must be exactly 1 push (the redeem script itself)
                          if len(parsed_sig.pushes) == 1:
                              rs_len = len(redeem_script)
                              # P2SH-P2WPKH: 0x00 0x14 <20 bytes>
@@ -284,17 +284,17 @@ class TxIn:
                                      if hashlib.sha256(witness_script).digest() != expected_wsh:
                                          parsed_sig.warnings.append("WITNESS_SCRIPT_HASH_MISMATCH")
             
-            # If we couldn't refine stype, fail back to simple mapping or "unknown"
+            # if we couldn't refine stype, fail back to simple mapping or "unknown"
             if stype == "unknown" and prev_type in ["p2pkh", "p2sh", "p2wpkh", "p2wsh", "p2tr"]:
-                stype = prev_type # Default to prevout type if we can't be more specific? No, inputs have specific types.
-                # E.g. input spending P2PKH is P2PKH input.
+                stype = prev_type # default to prevout type if we can't be more specific? No, inputs have specific types
+                # E.g. input spending P2PKH is P2PKH input
         
         return ParsedScript(stype, addr, asm)
 
     def serialize(self) -> bytes:
         res = bytes.fromhex(self.txid)[::-1] 
         res += self.vout.to_bytes(4, 'little')
-        # VarInt len
+        # varInt len
         l = len(self.script_sig)
         if l < 0xfd: res += l.to_bytes(1, 'little')
         elif l <= 0xffff: res += b'\xfd' + l.to_bytes(2, 'little')
@@ -340,7 +340,7 @@ class Transaction:
         stream = io.BytesIO(data)
         tx = cls.deserialize(stream)
         
-        # Check for trailing bytes
+        # check for trailing bytes
         if stream.tell() != len(data):
              raise InvalidTransactionError("Extra trailing bytes after transaction")
              
@@ -353,7 +353,7 @@ class Transaction:
 
         tx.version = int.from_bytes(read_bytes(stream, 4), 'little')
 
-        # Check for SegWit marker
+        # check for SegWit marker
         marker_peek = stream.read(2)
         has_witness = False
         if marker_peek == b'\x00\x01':
@@ -362,13 +362,13 @@ class Transaction:
         else:
             stream.seek(-2, io.SEEK_CUR)
 
-        # Inputs
+        # inputs
         try:
             count_in = read_varint(stream)
         except EOFError:
             raise InvalidTransactionError("Truncated input count")
         
-        if count_in > 10000: # Resource limit
+        if count_in > 10000: # resource limit
             raise InvalidTransactionError(f"Too many inputs: {count_in}")
             
         seen_prevouts = set()
@@ -378,79 +378,79 @@ class Transaction:
             txid = txid_bytes[::-1].hex() 
             vout = int.from_bytes(read_bytes(stream, 4), 'little')
             
-            # Duplicate prevout check (Edge Case 8)
-            # Coinbase input (00..00:ffffffff) is exempt? Spec says coinbase must be unique.
-            # But coinbase doesn't spend a prevout.
-            # Actually, standard rule: no two inputs can point to same prevout.
+            # duplicate prevout check (Edge Case 8)
+            # coinbase input (00..00:ffffffff) is exempt? Spec says coinbase must be unique
+            # but coinbase doesn't spend a prevout
+            # actually, standard rule: no two inputs can point to same prevout
             prevout_key = (txid, vout)
             if prevout_key in seen_prevouts:
-                 # Except if it is coinbase? 
-                 # If coinbase, txid is 00..00. Can we have multiple coinbase inputs? No (Edge Case 13).
-                 # We handle single coinbase rule at block level.
-                 # Here just check duplicates.
+                 # except if it is coinbase?
+                 # if coinbase, txid is 00..00. Can we have multiple coinbase inputs? No (Edge Case 13)
+                 # we handle single coinbase rule at block level
+                 # here just check duplicates
                  if txid != "00"*32:
                      raise InvalidTransactionError(f"Duplicate prevout: {txid}:{vout}")
             seen_prevouts.add(prevout_key)
 
             script_len = read_varint(stream)
-            if script_len > 10000: # Sanity limit for script sig
+            if script_len > 10000: # sanity limit for script sig
                  raise InvalidTransactionError("Script sig too large")
 
             script_sig = read_bytes(stream, script_len)
             sequence = int.from_bytes(read_bytes(stream, 4), 'little')
             tx.inputs.append(TxIn(txid, vout, script_sig, sequence))
 
-        # Outputs
+        # outputs
         try:
             count_out = read_varint(stream)
         except EOFError:
             raise InvalidTransactionError("Truncated output count")
 
-        if count_out > 10000: # Resource limit
+        if count_out > 10000: # resource limit
             raise InvalidTransactionError(f"Too many outputs: {count_out}")
 
         for _ in range(count_out):
             value = int.from_bytes(read_bytes(stream, 8), 'little')
-            # Phase 7: Max Supply Cap
+            # phase 7: Max Supply Cap
             if value < 0 or value > 21_000_000 * 100_000_000:
                  raise InvalidTransactionError("Invalid amount (exceeds MAX_SUPPLY or negative)")
                  
             script_len = read_varint(stream)
-            if script_len > 10000: # Sanity limit
+            if script_len > 10000: # sanity limit
                  raise InvalidTransactionError("Script pubkey too large")
                  
             script_pubkey = read_bytes(stream, script_len)
             tx.outputs.append(TxOut(value, script_pubkey))
 
-        # Witnesses
+        # witnesses
         if has_witness:
             has_real_witness = False
             for txin in tx.inputs:
                 witness_count = read_varint(stream)
-                if witness_count > 10000: # Resource limit
+                if witness_count > 10000: # resource limit
                      raise InvalidTransactionError("Too many witness items")
                      
                 for _ in range(witness_count):
                     item_len = read_varint(stream)
-                    if item_len > 4_000_000: # Max witness item size (Phase 7: approx 4MB theoretical limit for Inscriptions)
+                    if item_len > 4_000_000: # max witness item size (Phase 7: approx 4MB theoretical limit for Inscriptions)
                         raise InvalidTransactionError("Witness item too large")
                         
                     item = read_bytes(stream, item_len)
                     txin.witness.append(item)
                     if len(item) > 0: has_real_witness = True
             
-            # Edge Case 2: SegWit marker but empty witness
-            # If marker is 0001, we EXPECT witness data.
-            # But maybe all inputs are non-segwit? 
-            # If flag is set, witnesses are present (count=0 for non-segwit inputs).
-            # "Empty items" means stack items are empty bytes.
-            # The edge case says: "if tx.is_segwit ... if not has_real_witness ... raise"
-            # Wait, if all inputs are legacy, witness_count is 0 for all.
-            # Then has_real_witness remains False.
-            # Is it invalid to have marker 0001 but no actual witness data?
-            # Yes, BIP141 says: "If the witness is empty, the result is equivalent to the legacy serialization."
-            # But the serialization format with marker 0001 is ONLY used if there IS witness data.
-            # However, some tests checks this.
+            # edge Case 2: SegWit marker but empty witness
+            # if marker is 0001, we EXPECT witness data
+            # but maybe all inputs are non-segwit?
+            # if flag is set, witnesses are present (count=0 for non-segwit inputs)
+            # "Empty items" means stack items are empty bytes
+            # the edge case says: "if tx.is_segwit ... if not has_real_witness ... raise"
+            # wait, if all inputs are legacy, witness_count is 0 for all
+            # then has_real_witness remains False
+            # is it invalid to have marker 0001 but no actual witness data?
+            # yes, BIP141 says: "If the witness is empty, the result is equivalent to the legacy serialization."
+            # but the serialization format with marker 0001 is ONLY used if there IS witness data
+            # however, some tests checks this
             if not has_real_witness:
                  raise InvalidTransactionError("SegWit marker present but no witness data")
 
@@ -459,7 +459,7 @@ class Transaction:
         end_pos = stream.tell()
         tx._raw_size = end_pos - start_pos
         
-        # Cache raw byte serialization O(1) representation
+        # cache raw byte serialization O(1) representation
         stream.seek(start_pos)
         tx._serialized = stream.read(tx._raw_size)
         stream.seek(end_pos) # reset stream for next tx
@@ -469,29 +469,29 @@ class Transaction:
         return tx
 
     def validate(self):
-        # Phase 7 Validation
+        # phase 7 Validation
         if len(self.inputs) == 0:
              raise InvalidTransactionError("Transaction must have at least one input")
         if len(self.outputs) == 0:
              raise InvalidTransactionError("Transaction must have at least one output")
              
-        # SegWit Validations
+        # segWit Validations
         if self.is_segwit:
-             # Marker present but no witness check is handled in deserialize loop (has_real_witness)
+             # marker present but no witness check is handled in deserialize loop (has_real_witness)
              
-             # Warning: No Witness Discount
-             # If weight == size * 4, implies no witness data was actually stripped/used effectively?
-             # Or rather, non-witness size * 4 == weight?
-             # User says: if tx.is_segwit and tx.weight == tx.size_bytes * 4
+             # warning: No Witness Discount
+             # if weight == size * 4, implies no witness data was actually stripped/used effectively?
+             # or rather, non-witness size * 4 == weight?
+             # user says: if tx.is_segwit and tx.weight == tx.size_bytes * 4
              if self.weight == self.size_bytes * 4:
                   self.warnings.add("NO_WITNESS_DISCOUNT")
                   
-             # Witnesses length mismatch?
-             # We parse witness count per input. 
-             # So strictly speaking, every input HAS a witness stack (even if empty).
+             # witnesses length mismatch?
+             # we parse witness count per input
+             # so strictly speaking, every input HAS a witness stack (even if empty)
              # deserialize loop guarantees `len(txin.witness) == input.witness_count` (conceptually)
-             # But we should ensure we parsed witnesses for ALL inputs if marker is present.
-             # The loop `for txin in tx.inputs` ensures we read witness stack for each input.
+             # but we should ensure we parsed witnesses for ALL inputs if marker is present
+             # the loop `for txin in tx.inputs` ensures we read witness stack for each input
              pass
 
     def serialize(self, include_witness: bool = True) -> bytes:

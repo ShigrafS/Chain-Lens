@@ -14,34 +14,34 @@ class TestSafety(unittest.TestCase):
             read_varint(stream)
 
     def test_trailing_bytes(self):
-        # Minimal valid tx (1 input, 1 output) to satisfy Phase 7 validation
-        # Version(1) + InCount(1) + In(...) + OutCount(1) + Out(...) + Locktime(0)
-        # Input: Coinbasish (32x00 txid, 0 vout, 0 script, Fx4 seq)
-        # Output: 0 val, 0 script
+        # minimal valid tx (1 input, 1 output) to satisfy Phase 7 validation
+        # version(1) + InCount(1) + In(...) + OutCount(1) + Out(...) + Locktime(0)
+        # input: Coinbasish (32x00 txid, 0 vout, 0 script, Fx4 seq)
+        # output: 0 val, 0 script
         minimal_hex = (
-            "01000000" +     # Version
+            "01000000" +     # version
             "01" +           # 1 Input
-            "00"*32 +        # Prev Txid
-            "00000000" +     # Vout 0
-            "00" +           # Script Len 0
-            "ffffffff" +     # Sequence
+            "00"*32 +        # prev Txid
+            "00000000" +     # vout 0
+            "00" +           # script Len 0
+            "ffffffff" +     # sequence
             "01" +           # 1 Output
-            "0000000000000000" + # Value 0
-            "00" +           # Script Len 0
-            "00000000"       # Locktime
+            "0000000000000000" + # value 0
+            "00" +           # script Len 0
+            "00000000"       # locktime
         )
         
-        # Valid parse
+        # valid parse
         Transaction.from_hex(minimal_hex)
         
-        # Invalid with trailing
+        # invalid with trailing
         with self.assertRaisesRegex(InvalidTransactionError, "Extra trailing bytes"):
             Transaction.from_hex(minimal_hex + "ff")
 
     def test_odd_hex(self):
-         # Validated in CLI, but let's see if we can test CLI logic or utils?
-         # CLI logic is input validation. `bytes.fromhex` raises ValueError for odd length.
-         # But `cli.py` adds a specific check. 
+         # validated in CLI, but let's see if we can test CLI logic or utils?
+         # CLI logic is input validation. `bytes.fromhex` raises ValueError for odd length
+         # but `cli.py` adds a specific check
          pass
 
 if __name__ == '__main__':

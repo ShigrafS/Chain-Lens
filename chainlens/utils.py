@@ -32,10 +32,10 @@ def double_sha256(data: bytes) -> bytes:
 
 def read_varint(stream: Union[BinaryIO, SafeReader]) -> int:
     """Reads a VarInt from the stream with canonical encoding enforcement and bounded limits."""
-    # Using read() which works on both standard streams and SafeReader
+    # using read() which works on both standard streams and SafeReader
     data = stream.read(1)
     if not data:
-        # Standard EOF error for normal parsers, SafeReader handles its own TRUNCATED_UNDO
+        # standard EOF error for normal parsers, SafeReader handles its own TRUNCATED_UNDO
         raise EOFError("Unexpected end of stream while reading VarInt")
     prefix = data[0]
 
@@ -54,7 +54,7 @@ def read_varint(stream: Union[BinaryIO, SafeReader]) -> int:
         if val <= 0xffffffff:
             raise ValueError(f"Non-canonical VarInt: prefix FF but value {val} <= 0xffffffff")
         
-    # Safety: Extreme Memory Protection
+    # safety: Extreme Memory Protection
     if val > 10_000_000: 
         raise ChainLensError("INVALID_UNDO_DATA", f"VarInt abnormally large: {val}")
         
@@ -101,15 +101,15 @@ OPCODES = {
     0xa9: 'OP_HASH160',
     0xac: 'OP_CHECKSIG',
     0xae: 'OP_CHECKMULTISIG',
-    0xad: 'OP_CHECKMULTISIGVERIFY', # Error in standard map? No, 0xAE is CMS, 0xAF is CMSV usually? No, check standard.
-    # Actually, simpler to not map every single one yet, but the user requirement says "participants must support all opcodes defined in Bitcoin Core".
-    # I should include a comprehensive map or logic.
+    0xad: 'OP_CHECKMULTISIGVERIFY', # error in standard map? No, 0xAE is CMS, 0xAF is CMSV usually? No, check standard
+    # actually, simpler to not map every single one yet, but the user requirement says "participants must support all opcodes defined in Bitcoin Core"
+    # I should include a comprehensive map or logic
 }
 
-# Expanded Opcode Map (Partial for common standard scripts, full map is huge)
-# I will implement a lookup function instead of a massive dict if possible, or add more as I go.
+# expanded Opcode Map (Partial for common standard scripts, full map is huge)
+# I will implement a lookup function instead of a massive dict if possible, or add more as I go
 # key: byte struct, value: string
-# Actually, let's add the ones we need for standard scripts + common ones.
+# actually, let's add the ones we need for standard scripts + common ones
 
 OP_CODE_NAMES = {
     0x00: 'OP_0',
@@ -121,9 +121,9 @@ OP_CODE_NAMES = {
     0xac: 'OP_CHECKSIG',
     0xae: 'OP_CHECKMULTISIG',
 }
-# Populate OP_1 to OP_16
+# populate OP_1 to OP_16
 import base58
-# import bech32 # local implementation below to verify Bech32m support
+# import bech32 # local implementation below to check Bech32m support
 
 # --- Bech32 Implementation (Reference adapted) ---
 BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -180,9 +180,9 @@ def hash160(data: bytes) -> bytes:
         h.update(sha)
         return h.digest()
     except ValueError:
-        # Fallback if ripemd160 not available (unlikely on modern builds but possible)
-        # We can implement it or fail.
-        # Check standard python hashlib algorithms.
+        # fallback if ripemd160 not available (unlikely on modern builds but possible)
+        # we can implement it or fail
+        # check standard python hashlib algorithms
         raise ImportError("RIPEMD160 check failed. Ensure your python has ripemd160 (usually via OpenSSL).")
 
 def p2pkh_address(pubkey_hash: bytes, network: str = 'mainnet') -> str:
@@ -214,7 +214,7 @@ def merkle_root(hashes: List[bytes]) -> str:
     if len(hashes) == 1:
         return hashes[0][::-1].hex()
 
-    current_level = list(hashes) # Copy to avoid modifying input if needed
+    current_level = list(hashes) # copy to avoid modifying input if needed
     
     while len(current_level) > 1:
         next_level = []
@@ -224,7 +224,7 @@ def merkle_root(hashes: List[bytes]) -> str:
         for i in range(0, len(current_level), 2):
             left = current_level[i]
             right = current_level[i+1]
-            # Merkle tree concatenation: H(L || R)
+            # merkle tree concatenation: H(L || R)
             next_level.append(double_sha256(left + right))
         current_level = next_level
         

@@ -14,22 +14,22 @@ const unlinkPromise = util.promisify(fs.unlink);
 const app = express();
 const port = 3000;
 
-// Middleware
+// middleware
 app.use(cors());
-app.use(express.json({ limit: '2mb' })); // Limit JSON body size
+app.use(express.json({ limit: '2mb' })); // limit JSON body size
 
-// Upload configuration
+// upload configuration
 const upload = multer({
     dest: 'uploads/',
     limits: { fileSize: 150 * 1024 * 1024 } // 150MB limit to allow large block files
 });
 
-// Create uploads directory if it doesn't exist
+// create uploads directory if it doesn't exist
 if (!fs.existsSync('uploads')) {
     fs.mkdirSync('uploads');
 }
 
-// Helper to sanitize filename (basic)
+// helper to sanitize filename (basic)
 function sanitizeFilename(name) {
     if (!name) return "";
     return name.replace(/[^a-zA-Z0-9._-]/g, '');
@@ -39,7 +39,7 @@ function sanitizeFilename(name) {
 const MAX_CONCURRENT = 4;
 let activeProcesses = 0;
 
-// Helper to run CLI
+// helper to run CLI
 function runChainLensCLI(args) {
     if (activeProcesses >= MAX_CONCURRENT) {
         return Promise.reject(new Error("Server busy: too many concurrent requests"));
@@ -82,7 +82,7 @@ function runChainLensCLI(args) {
             activeProcesses--;
 
             if (code !== 0) {
-                // Return payload on failure instead of masking it natively behind node commands
+                // return payload on failure instead of masking it natively behind node commands
                 if (stdoutData.trim().startsWith('{')) {
                     reject(new Error(`CLI Python Error: ${stdoutData.trim()}`));
                 } else {
@@ -91,7 +91,7 @@ function runChainLensCLI(args) {
                 return;
             }
 
-            // Success
+            // success
             if (stderrData) {
                 console.warn('CLI Stderr:', stderrData.substring(0, 300));
             }
@@ -133,20 +133,20 @@ app.post('/api/analyze', async (req, res) => {
     const tempFilePath = path.join(__dirname, 'uploads', tempFileName);
 
     try {
-        // Create temporary fixture file
+        // create temporary fixture file
         const fixtureData = {
             raw_tx: raw_tx,
             prevouts: prevouts || []
         };
         await writeFilePromise(tempFilePath, JSON.stringify(fixtureData));
 
-        // Call CLI
-        // Note: CLI takes fixture path. Relative to project root, fixture is inside web/uploads
-        // But we run CLI from project root, so path should be "web/uploads/..."
+        // call CLI
+        // note: CLI takes fixture path. Relative to project root, fixture is inside web/uploads
+        // but we run CLI from project root, so path should be "web/uploads/..."
         const cliInputPath = path.join('web', 'uploads', tempFileName);
         const output = await runChainLensCLI([cliInputPath]);
 
-        // Parse output
+        // parse output
         let result;
         try {
             result = JSON.parse(output);
@@ -162,17 +162,17 @@ app.post('/api/analyze', async (req, res) => {
             details: error.message
         });
     } finally {
-        // Cleanup
+        // cleanup
         if (fs.existsSync(tempFilePath)) {
             fs.unlinkSync(tempFilePath);
         }
     }
 });
 
-// Global memory store for block parsing jobs
+// global memory store for block parsing jobs
 const jobs = new Map();
 
-// Polling endpoint for job status
+// polling endpoint for job status
 app.get('/api/jobs/:jobId', (req, res) => {
     const jobId = req.params.jobId;
     const job = jobs.get(jobId);
@@ -214,15 +214,15 @@ app.post('/api/analyze-block', upload.fields([
     const jobId = Date.now().toString();
     jobs.set(jobId, { status: 'processing' });
 
-    // Return jobId immediately so HTTP doesn't timeout
+    // return jobId immediately so HTTP doesn't timeout
     res.json({ ok: true, jobId });
 
-    // Execute CLI in background
+    // execute CLI in background
     (async () => {
         try {
             const cliArgs = ['--block', blkPath];
             if (revPath || xorPath) {
-                cliArgs.push(revPath || ""); // Empty string if rev is missing but xor is present
+                cliArgs.push(revPath || ""); // empty string if rev is missing but xor is present
                 if (xorPath) cliArgs.push(xorPath);
             }
 
@@ -261,7 +261,7 @@ app.post('/api/analyze-block', upload.fields([
         }
     })();
 });
-// Global Error Handler to override Express's default HTML response
+// global Error Handler to override Express's default HTML response
 app.use((err, req, res, next) => {
     console.error('Express Error:', err);
     if (err instanceof multer.MulterError) {
@@ -270,7 +270,7 @@ app.use((err, req, res, next) => {
         }
         return res.status(400).json({ ok: false, error: `Upload error: ${err.message}` });
     }
-    // Prevent HTML fallback on any other unexpected error
+    // prevent HTML fallback on any other unexpected error
     res.status(500).json({ ok: false, error: err.message || "Internal Server Error" });
 });
 
@@ -278,6 +278,6 @@ const server = app.listen(port, () => {
     console.log(`Server listening on port ${port}`);
 });
 
-// Increase Express default timeout to 15 minutes (default is 2m)
-// This prevents connection drops on massive blocks that natively parse ~150s
+// increase Express default timeout to 15 minutes (default is 2m)
+// this prevents connection drops on massive blocks that natively parse ~150s
 server.setTimeout(15 * 60 * 1000);
