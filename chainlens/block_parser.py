@@ -1,5 +1,6 @@
 import struct
 import io
+import sys
 from typing import List, Dict, Optional, BinaryIO
 from dataclasses import dataclass, field
 
@@ -283,33 +284,51 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                  if not is_coinbase:
                       raise InvalidBlockError("First transaction must be coinbase")
                  
-                 # Phase 7: Coinbase Script Min Size
-                 # "Reject if len(coinbase_script) < 2"
-                 cb_script = txs[0].inputs[0].script_sig
-                 if len(cb_script) < 2:
-                      raise InvalidBlockError("Coinbase script too short (BIP34 requires height push)")
+            # Phase 7: Coinbase Script Min Size
+            # "Reject if len(coinbase_script) < 2"
+            cb_script = txs[0].inputs[0].script_sig
+            if len(cb_script) < 2:
+                 raise InvalidBlockError("Coinbase script too short (BIP34 requires height push)")
 
-                 for i, tx in enumerate(txs[1:], 1):
-                      if (len(tx.inputs) == 1 and tx.inputs[0].txid == "00"*32 and tx.inputs[0].vout == 0xffffffff):
-                           raise InvalidBlockError(f"Multiple coinbases found at index {i}")
+            for i, tx in enumerate(txs[1:], 1):
+                 if (len(tx.inputs) == 1 and tx.inputs[0].txid == "00"*32 and tx.inputs[0].vout == 0xffffffff):
+                      raise InvalidBlockError(f"Multiple coinbases found at index {i}")
+
+            block = Block(header, txs)
 
             # UNDO DATA
             if u_chk:
-                u_meta = u_chk.read(8)
-                if len(u_meta) == 8:
-                    u_size = int.from_bytes(u_meta[4:8], 'little')
-                    undo_blob = u_chk.read(u_size)
-                    
-                    # Consume 32-byte trailing checksum append by Bitcoin Core in .rev files
-                    _ = u_chk.read(32)
-                    
-                    # Strict boundary constraints
-                    us = SafeReader(undo_blob)
-                    
-                    # The try-except blocks from old iteration logic exist globally in CLI now.
-                    # We remove the swallowed `except Exception: pass` to let ChainLensError bubble up.
+                # To handle desynced blocks/rev files, we must read all blobs if we haven't already
+                if not hasattr(u_chk, 'all_blobs_loaded'):
+                    u_chk.all_blobs_loaded = True
+                    u_chk.blobs = []
+                    while True:
+                        u_meta = u_chk.read(8)
+                        if len(u_meta) < 8: break
+                        u_size = int.from_bytes(u_meta[4:8], 'little')
+                        blob = u_chk.read(u_size)
+                        _ = u_chk.read(32) # checksum
+                        u_chk.blobs.append(blob)
+                
+                # Fingerprint matching
+                target_tx_count = len(txs) - 1
+                matched_blob = None
+                
+                for blob in u_chk.blobs:
+                    us = SafeReader(blob)
+                    try:
+                        num_tx_undos = read_varint(us)
+                        if num_tx_undos == target_tx_count:
+                            matched_blob = blob
+                            break
+                    except:
+                        pass
+                
+                if matched_blob:
+                    # Parse from matched blob
+                    us = SafeReader(matched_blob)
                     num_tx_undos = read_varint(us)
-                    tx_idx = 1 # Start after coinbase, as coinbase has no undo data
+                    tx_idx = 1
                     for _ in range(num_tx_undos):
                         if tx_idx >= len(txs): break
                         tx = txs[tx_idx]
@@ -320,8 +339,11 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                             
                             # Strict check: number of prevouts in undo record must match len(tx.inputs)
                             if num_coins != len(tx.inputs):
+                                peek = us.read(20)
+                                print("Peek stream:", peek.hex(), file=sys.stderr)
+                                # Rewind and peek backwards too if possible? Actually SafeReader doesn't support seek easily.
                                 raise ChainLensError("UNDO_MISMATCH", f"Mismatch: num_coins={num_coins}, inputs={len(tx.inputs)}")
-                                
+                                    
                             for i in range(num_coins):
                                 if i < len(tx.inputs):
                                     # Parse Coin
@@ -339,7 +361,6 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                                     
                                     tx.inputs[i].prevout = TxOut(amount, script)
                         except Exception as e:
-                            import sys
                             print(f"DECODE ERROR at tx_idx {tx_idx}: {e}", file=sys.stderr)
                             break
                             
