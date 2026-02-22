@@ -149,7 +149,7 @@ def main():
                     # Segwit savings
                     segwit_savings = None
                     if tx.is_segwit and not is_coinbase:
-                         weight_legacy = len(tx.serialize(include_witness=False)) * 4
+                         weight_legacy = tx.size_bytes * 4
                          savings = weight_legacy - tx.weight
                          pct = (savings / weight_legacy) * 100
                          segwit_savings = {
@@ -524,8 +524,8 @@ def main():
         # Segwit Savings
         segwit_savings = None
         if tx.is_segwit:
-             # Calculate legacy weight (strip witness)
-             weight_legacy = len(tx.serialize(include_witness=False)) * 4
+             # Calculate legacy weight by assuming witness data was serialized sequentially
+             weight_legacy = tx.size_bytes * 4
              weight_actual = tx.weight
              savings = weight_legacy - weight_actual
              pct = (savings / weight_legacy) * 100
