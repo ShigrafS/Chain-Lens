@@ -52,7 +52,11 @@ async function runChainLensCLI(args) {
     const command = `python -m chainlens.cli ${args}`;
 
     try {
-        const { stdout, stderr } = await execPromise(command, { cwd: cliPath });
+        const { stdout, stderr } = await execPromise(command, {
+            cwd: cliPath,
+            maxBuffer: 50 * 1024 * 1024, // 50MB buffer to prevent process killing on verbose stderr
+            timeout: 600000 // 10 minute timeout
+        });
 
         // Check for CLI errors in stderr usually requires exit code check, 
         // but execPromise throws if exit code != 0.
@@ -77,13 +81,15 @@ async function runChainLensCLI(args) {
     } catch (error) {
         // Sanitize error message
         console.error('CLI Error:', error);
+        if (error.stderr) console.error('CLI Stderr:', error.stderr);
+
         if (error.message.includes("Server busy")) throw error;
-        if (error.message.includes("Invalid JSON")) throw error;
+        if (error.message.includes("Invalid JSON") || error.message.includes("timeout")) throw error;
 
         // If exec failed (non-zero exit), error.message contains command and stderr.
         // We should return a generic error or the stderr if safe.
         // Let's return generic.
-        throw new Error("CLI execution failed");
+        throw new Error(`CLI execution failed: ${error.stderr ? error.stderr.substring(0, 100) : error.message.substring(0, 100)}`);
     } finally {
         activeProcesses--;
     }
