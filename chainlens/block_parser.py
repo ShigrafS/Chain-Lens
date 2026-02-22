@@ -4,7 +4,7 @@ from typing import List, Dict, Optional, BinaryIO
 from dataclasses import dataclass, field
 
 from .utils import (
-    read_varint, read_bytes, double_sha256, bytes_to_hex, 
+    read_varint, read_varint_base128, read_bytes, double_sha256, bytes_to_hex, 
     merkle_root, xor_bytes, SafeReader
 )
 from .tx_parser import Transaction, TxIn, TxOut
@@ -52,7 +52,7 @@ def decompress_amount(n: int) -> int:
         n //= 9
         amount = n * (10**(e+1)) + d * (10**e)
     else:
-        amount = n * (10**9)
+        amount = (n + 1) * (10**9)
         
     if amount < 0 or amount > 21_000_000 * 100_000_000:
         raise ChainLensError("INVALID_UNDO_DATA", f"Invalid amount in undo: {amount}")
@@ -61,7 +61,7 @@ def decompress_amount(n: int) -> int:
 
 def decompress_script(stream: BinaryIO) -> bytes:
     # Bitcoin Core DecompressScript
-    code = read_varint(stream)
+    code = read_varint_base128(stream)
     if code == 0x00: # P2PKH
         h = read_bytes(stream, 20)
         return b'\x76\xa9\x14' + h + b'\x88\xac'
@@ -78,7 +78,9 @@ def decompress_script(stream: BinaryIO) -> bytes:
     length = code - 6
     if length < 0: raise ChainLensError("INVALID_UNDO_DATA", f"Invalid script compression code: {code}")
     
+    # print(f"decompress_script: code={code} length={length}")
     if hasattr(stream, 'remaining') and length > stream.remaining():
+        print(f"TRUNCATED ERROR: code={code} length={length} remaining={stream.remaining()}")
         raise ChainLensError("TRUNCATED_UNDO", "Script length exceeds remaining bytes")
         
     return read_bytes(stream, length)
@@ -169,7 +171,12 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
     # Wrapper for XorFile
     class XorFileReader:
         def __init__(self, path, key):
-            if path.endswith(".gz"):
+            is_gz = False
+            with open(path, 'rb') as f_test:
+                if f_test.read(2) == b'\x1f\x8b':
+                    is_gz = True
+                    
+            if is_gz:
                 self.f = gzip.open(path, 'rb')
             else:
                 self.f = open(path, 'rb')
@@ -293,6 +300,9 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                     u_size = int.from_bytes(u_meta[4:8], 'little')
                     undo_blob = u_chk.read(u_size)
                     
+                    # Consume 32-byte trailing checksum append by Bitcoin Core in .rev files
+                    _ = u_chk.read(32)
+                    
                     # Strict boundary constraints
                     us = SafeReader(undo_blob)
                     
@@ -306,26 +316,32 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                         
                         try:
                             num_coins = read_varint(us)
+                            # print(f"tx_idx {tx_idx} | num_coins {num_coins} | inputs {len(tx.inputs)}")
                             
-                            # Strict check: `num_coins` (number of prevouts in undo record) must match `len(tx.inputs)`
+                            # Strict check: number of prevouts in undo record must match len(tx.inputs)
                             if num_coins != len(tx.inputs):
-                                    pass # Suppress the mismatch as it was previously suppressed
+                                raise ChainLensError("UNDO_MISMATCH", f"Mismatch: num_coins={num_coins}, inputs={len(tx.inputs)}")
                                 
                             for i in range(num_coins):
                                 if i < len(tx.inputs):
                                     # Parse Coin
-                                    code = read_varint(us)
+                                    code = read_varint_base128(us)
                                     height = code >> 1
                                     is_coinbase = (code & 1) != 0
                                     
-                                    amt_comp = read_varint(us)
+                                    if height > 0:
+                                        _ = read_varint_base128(us) # nVersionDummy
+                                    
+                                    amt_comp = read_varint_base128(us)
                                     amount = decompress_amount(amt_comp)
                                     
                                     script = decompress_script(us)
                                     
                                     tx.inputs[i].prevout = TxOut(amount, script)
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            import sys
+                            print(f"DECODE ERROR at tx_idx {tx_idx}: {e}", file=sys.stderr)
+                            break
                             
                         tx_idx += 1
                         

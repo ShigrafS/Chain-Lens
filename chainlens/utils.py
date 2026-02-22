@@ -60,6 +60,19 @@ def read_varint(stream: Union[BinaryIO, SafeReader]) -> int:
         
     return val
 
+def read_varint_base128(stream: BinaryIO) -> int:
+    """Reads a Base-128 variable length integer used in LevelDB and undo files."""
+    n = 0
+    while True:
+        b = stream.read(1)
+        if not b: raise EOFError("Truncated base128 varint")
+        chData = b[0]
+        n = (n << 7) | (chData & 0x7F)
+        if (chData & 0x80):
+            n += 1
+        else:
+            return n
+
 def read_bytes(stream: BinaryIO, n: int) -> bytes:
     """Reads exactly n bytes from the stream, raising EOFError if insufficient."""
     data = stream.read(n)
