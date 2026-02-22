@@ -327,7 +327,8 @@ def main():
                         
                         # Phase 7: Validate RedeemScript
                         # Extract last push
-                        # parsed is for input script_sig
+                        from .tx_parser import parse_script
+                        parsed = parse_script(inp.script_sig)
                         if not parsed.pushes:
                              raise ChainLensError("P2SH_MISSING_REDEEMSCRIPT", "P2SH input missing redeemScript (no pushes)")
                         
