@@ -37,9 +37,6 @@ def main():
         
         if os.path.exists(blk_path):
             size = os.path.getsize(blk_path)
-            print(f"Block file size: {size / (1024*1024):.2f} MB", file=sys.stderr)
-            
-        print("Parsing block file...", file=sys.stderr)
         
         try:
             results = parse_block_file(blk_path, rev_path, xor_path)
@@ -48,8 +45,6 @@ def main():
             os.makedirs("out", exist_ok=True)
             
             for i, block in enumerate(results):
-                if args.verbose:
-                    print(f"[{i+1}] Parsed block {block.header.hash}", file=sys.stderr)
                     
                 # We need to construct the JSON output similar to tx mode but for the whole block
                 # Reuse logic? We can extract logic to a helper, but for now let's inline or use a local helper.
@@ -218,7 +213,6 @@ def main():
             if hasattr(signal, 'SIGALRM'):
                 signal.alarm(0)
                 
-            print("Block parsing completed successfully.", file=sys.stderr)
             return
 
         except ChainLensError as e:
