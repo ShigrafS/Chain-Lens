@@ -226,6 +226,8 @@ def main():
             sys.exit(1)
         except Exception as e:
             # Catch-all: Never leak traceback. Assume malformed parsing.
+            import traceback
+            print(f"DEBUG: {traceback.format_exc()}", file=sys.stderr)
             print(json.dumps({"ok": False, "error": {"code": "INVALID_UNDO_DATA", "message": "Malformed block/undo data"}}))
             sys.exit(1)
         
