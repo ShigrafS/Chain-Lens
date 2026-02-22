@@ -66,6 +66,12 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
         elif op == 0x00: # OP_0 is often treated as empty push
             ops.append("OP_0")
             pushes.append(b"")
+        elif 0x51 <= op <= 0x60: # OP_1 to OP_16
+            ops.append(f"OP_{op - 0x50}")
+            pushes.append(bytes([op - 0x50]))
+        elif op == 0x4f: # OP_1NEGATE
+            ops.append("OP_1NEGATE")
+            pushes.append(b'\x81')
         else:
             ops.append(OP_CODE_NAMES.get(op, f"OP_UNKNOWN_{op:02x}"))
 
