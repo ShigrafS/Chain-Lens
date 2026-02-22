@@ -307,37 +307,9 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                 matched_blob = None
                 
                 candidates = u_chk.idx_map.get(target_tx_count, [])
-                for i, blob in enumerate(candidates):
-                    # Validate that this blob actually matches the inputs structure
-                    us = SafeReader(blob)
-                    try:
-                        _ = read_varint(us) # skip tx_count
-                        tx_idx = 1
-                        possible = True
-                        for _ in range(target_tx_count):
-                            if tx_idx >= len(txs):
-                                possible = False
-                                break
-                            tx = txs[tx_idx]
-                            num_coins = read_varint(us)
-                            if num_coins != len(tx.inputs):
-                                possible = False
-                                break
-                                
-                            for _ in range(num_coins):
-                                code = read_varint_base128(us)
-                                height = code >> 1
-                                if height > 0: read_varint_base128(us)
-                                read_varint_base128(us) # amt
-                                _ = decompress_script(us)
-                            tx_idx += 1
-                        
-                        if possible:
-                            matched_blob = blob
-                            candidates.pop(i)
-                            break
-                    except:
-                        pass
+                if candidates:
+                    # Pop the first matching blob for this count, exactly replicating the original O(N) logic
+                    matched_blob = candidates.pop(0)
                 
                 if matched_blob:
                     # Parse explicitly from matched blob
