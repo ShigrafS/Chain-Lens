@@ -25,6 +25,25 @@ const TransactionView: React.FC = () => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            try {
+                const content = event.target?.result as string;
+                // Parse it just to validate JSON structure
+                JSON.parse(content);
+                setFixtureJson(content);
+                setError(null);
+            } catch (err) {
+                setError("Invalid JSON file uploaded");
+            }
+        };
+        reader.readAsText(file);
+    };
+
     const handleAddPrevout = () => {
         setPrevouts([...prevouts, { txid: '', vout: 0, value_sats: 0, script_pubkey_hex: '' }]);
     };
@@ -135,10 +154,21 @@ const TransactionView: React.FC = () => {
 
                 {mode === 'fixture' && (
                     <div style={{ marginBottom: '15px' }}>
-                        <label style={{ display: 'block', marginBottom: '5px' }}>Fixture JSON</label>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                            <label style={{ display: 'block' }}>Fixture JSON</label>
+                            <input
+                                type="file"
+                                accept=".json"
+                                onChange={handleFileUpload}
+                                style={{ fontSize: '0.9em' }}
+                            />
+                        </div>
                         <textarea
                             value={fixtureJson}
-                            onChange={(e) => setFixtureJson(e.target.value)}
+                            onChange={(e) => {
+                                setFixtureJson(e.target.value);
+                                setError(null);
+                            }}
                             placeholder='{"raw_tx": "...", "prevouts": [...]}'
                             rows={8}
                         />
