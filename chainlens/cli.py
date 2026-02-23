@@ -262,7 +262,6 @@ def main():
                 prevouts_map[k] = p
 
         total_input_sats = 0
-        tx = parsed_tx
         
         warnings = []
         rbf_signaling = False

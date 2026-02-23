@@ -277,51 +277,33 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
 
             # UNDO DATA
             if u_chk:
-                # to handle completely desynced blocks/rev files natively from fixtures without failing
-                if not hasattr(u_chk, 'all_blobs_loaded'):
-                    u_chk.all_blobs_loaded = True
-                    u_chk.blobs = []
-                    while True:
-                        u_meta = u_chk.read(8)
-                        if not u_meta or len(u_meta) < 8: break
-                        if u_meta[:4] == b'\x00\x00\x00\x00': break
-                        
-                        u_size = int.from_bytes(u_meta[4:8], 'little')
-                        if u_size == 0 or u_size > 32_000_000: break
-                        
-                        blob = u_chk.read(u_size)
-                        if len(blob) < u_size: break
-                        
-                        _ = u_chk.read(32) # checksum
-                        u_chk.blobs.append(blob)
-                        
-                target_tx_count = len(txs) - 1
                 matched_blob = None
-                matched_idx = -1
                 
-                # O(N) Selection at the block level
-                for idx, blob in enumerate(u_chk.blobs):
-                    us_head = SafeReader(blob)
-                    try:
-                         num_tx_undos = read_varint(us_head)
-                    except Exception:
-                         continue
-                         
-                    if num_tx_undos == target_tx_count:
-                         # once correct block-level undo is selected, transaction-level mapping is purely positional
-                         matched_blob = blob
-                         matched_idx = idx
-                         break
-                              
+                # Undo blocks match block blocks sequentially 1:1 in Core
+                # Format: 8 bytes meta (4 bytes magic, 4 bytes size), then data, then 32 bytes checksum
+                u_meta = u_chk.read(8)
+                if u_meta and len(u_meta) == 8 and u_meta[:4] != b'\x00\x00\x00\x00':
+                    u_size = int.from_bytes(u_meta[4:8], 'little')
+                    if 0 < u_size <= 32_000_000:
+                        matched_blob = u_chk.read(u_size)
+                        _ = u_chk.read(32) # checksum
+                        
+                        # verify count matches
+                        if len(matched_blob) < u_size:
+                            matched_blob = None
+                            
+                target_tx_count = len(txs) - 1
+                
                 if matched_blob is not None:
-                    # remove it so we don't scan it again
-                    u_chk.blobs.pop(matched_idx)
-                    
                     # parse explicitly from matched blob
                     us = SafeReader(matched_blob)
-                    num_tx_undos = read_varint(us)
+                    try:
+                        num_tx_undos = read_varint(us)
+                    except Exception:
+                        num_tx_undos = -1
                     
-                    tx_idx = 1
+                    if num_tx_undos == target_tx_count:
+                        tx_idx = 1
                     for _ in range(num_tx_undos):
                         if tx_idx >= len(txs): break
                         tx = txs[tx_idx]
