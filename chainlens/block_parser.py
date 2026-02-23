@@ -304,32 +304,32 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
                     
                     if num_tx_undos == target_tx_count:
                         tx_idx = 1
-                    for _ in range(num_tx_undos):
-                        if tx_idx >= len(txs): break
-                        tx = txs[tx_idx]
-                        
-                        num_coins = read_varint(us)
-                        if num_coins != len(tx.inputs):
-                            raise ChainLensError("UNDO_MISMATCH", f"Mismatch: num_coins={num_coins}, inputs={len(tx.inputs)}")
-                                
-                        for i in range(num_coins):
-                            if i < len(tx.inputs):
-                                # parse Coin
-                                code = read_varint_base128(us)
-                                height = code >> 1
-                                is_coinbase = (code & 1) != 0
-                                
-                                if height > 0:
-                                    _ = read_varint_base128(us) # nVersionDummy
-                                
-                                amt_comp = read_varint_base128(us)
-                                amount = decompress_amount(amt_comp)
-                                
-                                script = decompress_script(us)
-                                
-                                tx.inputs[i].prevout = TxOut(amount, script)
-                                
-                        tx_idx += 1
+                        for _ in range(num_tx_undos):
+                            if tx_idx >= len(txs): break
+                            tx = txs[tx_idx]
+                            
+                            num_coins = read_varint(us)
+                            if num_coins != len(tx.inputs):
+                                raise ChainLensError("UNDO_MISMATCH", f"Mismatch: num_coins={num_coins}, inputs={len(tx.inputs)}")
+                                    
+                            for i in range(num_coins):
+                                if i < len(tx.inputs):
+                                    # parse Coin
+                                    code = read_varint_base128(us)
+                                    height = code >> 1
+                                    is_coinbase = (code & 1) != 0
+                                    
+                                    if height > 0:
+                                        _ = read_varint_base128(us) # nVersionDummy
+                                    
+                                    amt_comp = read_varint_base128(us)
+                                    amount = decompress_amount(amt_comp)
+                                    
+                                    script = decompress_script(us)
+                                    
+                                    tx.inputs[i].prevout = TxOut(amount, script)
+                                    
+                            tx_idx += 1
 
             # finalize Block
             block.calculate_stats()

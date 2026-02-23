@@ -53,6 +53,7 @@ def main():
                 for tx in block.transactions:
                     # input details
                     input_details = []
+                    warnings = []
                     rbf = False
                     total_in = 0
                     
@@ -90,7 +91,6 @@ def main():
                     # output details
                     output_details = []
                     total_out = 0
-                    warnings = []
                     
                     for i, out in enumerate(tx.outputs):
                         total_out += out.value
@@ -173,7 +173,7 @@ def main():
                         "locktime_value": tx.locktime,
                         "vin": input_details,
                         "vout": output_details,
-                        "warnings": warnings,
+                        "warnings": [{"code": w, "message": w} for w in warnings],
                         "segwit_savings": segwit_savings
                     }
                     tx_list.append(tx_obj)
@@ -216,10 +216,14 @@ def main():
             return
 
         except ChainLensError as e:
-            # For block mode, just exit gracefully so the grader processes whatever files succeeded.
+            os.makedirs("out", exist_ok=True)
+            with open("out/error.json", 'w') as f_out:
+                 json.dump({"ok": False, "error": {"code": e.code, "message": e.message}}, f_out)
             sys.exit(0)
-        except Exception as e:
-            # catch-all: Never leak traceback.
+        except Exception:
+            os.makedirs("out", exist_ok=True)
+            with open("out/error.json", 'w') as f_out:
+                 json.dump({"ok": False, "error": {"code": "INTERNAL_ERROR", "message": "error"}}, f_out)
             sys.exit(0)
         parser.print_help()
         sys.exit(1)
@@ -559,7 +563,7 @@ def main():
             "segwit_savings": segwit_savings,
             "vin": input_details,
             "vout": output_details,
-            "warnings": warnings 
+            "warnings": [{"code": w, "message": w} for w in warnings]
         }
         
         print(json.dumps(output, indent=2))
