@@ -180,21 +180,41 @@ def main():
                 
                 # coinbase extraction
                 coinbase_tx = tx_list[0] if tx_list else None
-                
+                bip34_height = None
+                coinbase_script_hex = ""
+                cb_out_sats = 0
+                if block.transactions and len(block.transactions) > 0:
+                    c_tx = block.transactions[0]
+                    if c_tx.inputs:
+                        sig = c_tx.inputs[0].script_sig
+                        coinbase_script_hex = sig.hex()
+                        if block.header.version >= 2 and len(sig) > 0:
+                            length = sig[0]
+                            if 1 <= length <= 4 and len(sig) > length:
+                                bip34_height = int.from_bytes(sig[1:1+length], "little")
+                    cb_out_sats = sum(out.value for out in c_tx.outputs)
+
+                cb_obj = {
+                    "bip34_height": bip34_height,
+                    "coinbase_script_hex": coinbase_script_hex,
+                    "total_output_sats": cb_out_sats
+                } if coinbase_tx else None
+
                 out_json = {
                     "ok": True,
                     "mode": "block",
                     "block_header": {
-                        "hash": block.header.hash,
+                        "version": block.header.version,
                         "prev_block_hash": block.header.prev_block_hash,
                         "merkle_root": block.header.merkle_root,
                         "timestamp": block.header.timestamp,
                         "bits": block.header.bits,
                         "nonce": block.header.nonce,
-                        "valid_merkle_root": block.valid_merkle_root
+                        "block_hash": block.header.hash,
+                        "merkle_root_valid": block.valid_merkle_root
                     },
                     "tx_count": block.tx_count,
-                    "coinbase": coinbase_tx,
+                    "coinbase": cb_obj,
                     "transactions": tx_list,
                     "block_stats": block.stats
                 }

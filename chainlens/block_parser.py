@@ -35,7 +35,7 @@ class BlockHeader:
         prev_hash = read_bytes(s, 32)[::-1].hex()
         merkle = read_bytes(s, 32)[::-1].hex()
         timestamp = int.from_bytes(read_bytes(s, 4), 'little')
-        bits = int.from_bytes(read_bytes(s, 4), 'little')
+        bits = read_bytes(s, 4).hex()
         nonce = int.from_bytes(read_bytes(s, 4), 'little')
         
         return cls(version, prev_hash, merkle, timestamp, bits, nonce, block_hash)
@@ -335,7 +335,7 @@ def parse_block_file(block_path: str, undo_path: str = None, xor_path: str = Non
             block.calculate_stats()
             
             # check Merkle
-            tx_hashes = [bytes.fromhex(t.txid)[::-1] for t in block.transactions]
+            tx_hashes = [t.txid_bytes for t in block.transactions]
             calc_root = merkle_root(tx_hashes)
             
             block.valid_merkle_root = (calc_root == header.merkle_root)

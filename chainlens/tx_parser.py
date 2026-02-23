@@ -204,6 +204,7 @@ class TxIn:
     script_sig: bytes
     sequence: int
     witness: List[bytes] = field(default_factory=list)
+    _txid_le: bytes = b''
     
     # enriched fields
     prevout: Optional['TxOut'] = None 
@@ -404,7 +405,10 @@ class Transaction:
 
             script_sig = read_bytes(stream, script_len)
             sequence = int.from_bytes(read_bytes(stream, 4), 'little')
-            tx.inputs.append(TxIn(txid, vout, script_sig, sequence))
+            
+            txin = TxIn(txid, vout, script_sig, sequence)
+            txin._txid_le = txid_bytes
+            tx.inputs.append(txin)
 
         # outputs
         try:
@@ -521,7 +525,10 @@ class Transaction:
         else: res += b'\xfe' + l.to_bytes(4, 'little')
 
         for txin in self.inputs:
-            res += bytes.fromhex(txin.txid)[::-1]
+            if txin._txid_le:
+                res += txin._txid_le
+            else:
+                res += bytes.fromhex(txin.txid)[::-1]
             res += txin.vout.to_bytes(4, 'little')
             sl = len(txin.script_sig)
             if sl < 0xfd: res += sl.to_bytes(1, 'little')
@@ -559,11 +566,15 @@ class Transaction:
         return res
 
     @property
-    def txid(self) -> str:
-        if not hasattr(self, '_cached_txid'):
+    def txid_bytes(self) -> bytes:
+        if not hasattr(self, '_cached_txid_bytes'):
             raw = self.serialize(include_witness=False)
-            self._cached_txid = double_sha256(raw)[::-1].hex()
-        return self._cached_txid
+            self._cached_txid_bytes = double_sha256(raw)
+        return self._cached_txid_bytes
+
+    @property
+    def txid(self) -> str:
+        return self.txid_bytes[::-1].hex()
 
     @property
     def wtxid(self) -> Optional[str]:
