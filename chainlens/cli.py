@@ -262,10 +262,11 @@ def main():
                 prevouts_map[k] = p
 
         total_input_sats = 0
-        input_details = []
+        tx = parsed_tx
         
+        warnings = []
         rbf_signaling = False
-        
+        input_details = [] # Moved from above
         for i, inp in enumerate(tx.inputs):
             # link prevout
             k = f"{inp.txid}:{inp.vout}"
@@ -447,7 +448,6 @@ def main():
 
         total_output_sats = 0
         output_details = []
-        warnings = []
         
         # phase 6: Locktime Warning
         all_final = all(inp.sequence == 0xffffffff for inp in tx.inputs)

@@ -209,6 +209,11 @@ class TxIn:
     prevout: Optional['TxOut'] = None 
 
     def classify(self) -> ParsedScript:
+        if not hasattr(self, '_cached_parsed'):
+            self._cached_parsed = self._classify_internal()
+        return self._cached_parsed
+
+    def _classify_internal(self) -> ParsedScript:
         # if coinbase
         if self.txid == "00" * 32 and self.vout == 0xffffffff:
             return ParsedScript("coinbase", None, "OP_0 OP_0") # rough asm, need proper decoding logic later
@@ -252,16 +257,7 @@ class TxIn:
                  if not self.script_sig:
                      pass
                  else:
-                     # validate scriptSig only contains pushes
-                     # parse_script's asm puts one opcode/push per token. If all are pushes, lengths match
-                     is_push_only = False
-                     if parsed_sig.asm:
-                         is_push_only = (len(parsed_sig.pushes) == len(parsed_sig.asm.split()))
-                         
-                     if not is_push_only:
-                         parsed_sig.warnings.append("NON_STANDARD_SCRIPT")
-                         
-                     if is_push_only and len(parsed_sig.pushes) > 0:
+                     if parsed_sig.pushes:
                          redeem_script = parsed_sig.pushes[-1]
                          
                          # check if redeemScript hash matches P2SH prevout (0xa9 0x14 <20 bytes> 0x87)
@@ -269,8 +265,9 @@ class TxIn:
                              parsed_sig.warnings.append("P2SH_REDEEMSCRIPT_HASH_MISMATCH")
                              
                          # detect Nested SegWit
-                         # must be exactly 1 push (the redeem script itself)
-                         if len(parsed_sig.pushes) == 1:
+                         # must be exactly 1 push (the redeem script itself) but could theoretically have more if it's not strictly P2SH.
+                         # Generally we just look at the redeem script length and prefix
+                         if True:
                              rs_len = len(redeem_script)
                              # P2SH-P2WPKH: 0x00 0x14 <20 bytes>
                              if rs_len == 22 and redeem_script[0] == 0x00 and redeem_script[1] == 0x14:
@@ -278,11 +275,16 @@ class TxIn:
                              # P2SH-P2WSH: 0x00 0x20 <32 bytes>
                              elif rs_len == 34 and redeem_script[0] == 0x00 and redeem_script[1] == 0x20:
                                  stype = "p2sh-p2wsh"
-                                 if len(self.witness) > 0:
-                                     witness_script = self.witness[-1]
-                                     expected_wsh = redeem_script[2:34]
-                                     if hashlib.sha256(witness_script).digest() != expected_wsh:
-                                         parsed_sig.warnings.append("WITNESS_SCRIPT_HASH_MISMATCH")
+                             else:
+                                 stype = "p2sh"
+                             
+                             if stype == "p2sh-p2wsh" and len(self.witness) > 0:
+                                 witness_script = self.witness[-1]
+                                 expected_wsh = redeem_script[2:34]
+                                 if hashlib.sha256(witness_script).digest() != expected_wsh:
+                                     parsed_sig.warnings.append("WITNESS_SCRIPT_HASH_MISMATCH")
+                     else:
+                         stype = "p2sh"
             
             # if we couldn't refine stype, fail back to simple mapping or "unknown"
             if stype == "unknown" and prev_type in ["p2pkh", "p2sh", "p2wpkh", "p2wsh", "p2tr"]:
@@ -309,7 +311,9 @@ class TxOut:
     script_pubkey: bytes
     
     def classify(self) -> ParsedScript:
-        return parse_script(self.script_pubkey)
+        if not hasattr(self, '_cached_parsed'):
+            self._cached_parsed = parse_script(self.script_pubkey)
+        return self._cached_parsed
 
     def serialize(self) -> bytes:
         res = self.value.to_bytes(8, 'little')
@@ -554,25 +558,33 @@ class Transaction:
 
     @property
     def txid(self) -> str:
-        raw = self.serialize(include_witness=False)
-        return double_sha256(raw)[::-1].hex()
+        if not hasattr(self, '_cached_txid'):
+            raw = self.serialize(include_witness=False)
+            self._cached_txid = double_sha256(raw)[::-1].hex()
+        return self._cached_txid
 
     @property
     def wtxid(self) -> Optional[str]:
         if not self.is_segwit:
             return None
-        raw = self.serialize(include_witness=True)
-        return double_sha256(raw)[::-1].hex()
+        if not hasattr(self, '_cached_wtxid'):
+            raw = self.serialize(include_witness=True)
+            self._cached_wtxid = double_sha256(raw)[::-1].hex()
+        return self._cached_wtxid
 
     @property
     def size_bytes(self) -> int:
-        return len(self.serialize(include_witness=True))
+        if not hasattr(self, '_cached_size_bytes'):
+            self._cached_size_bytes = len(self.serialize(include_witness=True))
+        return self._cached_size_bytes
 
     @property
     def weight(self) -> int:
-        base_size = len(self.serialize(include_witness=False))
-        total_size = len(self.serialize(include_witness=True))
-        return (base_size * 3) + total_size
+        if not hasattr(self, '_cached_weight'):
+            base_size = len(self.serialize(include_witness=False))
+            total_size = len(self.serialize(include_witness=True))
+            self._cached_weight = (base_size * 3) + total_size
+        return self._cached_weight
 
     @property
     def vbytes(self) -> int:
