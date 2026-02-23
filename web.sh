@@ -16,6 +16,10 @@ set -euo pipefail
 ###############################################################################
 
 PORT="${PORT:-3000}"
+export PORT
+
+# Print URL to stdout as required
+echo "http://127.0.0.1:${PORT}"
 
 # Start the web server
 exec node web/server.js
