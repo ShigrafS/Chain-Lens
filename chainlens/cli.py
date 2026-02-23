@@ -58,35 +58,34 @@ def main():
                     total_in = 0
                     
                     for i, inp in enumerate(tx.inputs):
-                        # calculate input value if available
                         if inp.prevout:
                             total_in += inp.prevout.value
-                            
-                        parsed = inp.classify()
                         if inp.sequence < 0xfffffffe: rbf = True
                         
-                        item = {
-                            "txid": inp.txid,
-                            "vout": inp.vout,
-                            "sequence": inp.sequence,
-                            "script_sig_hex": inp.script_sig.hex(),
-                            "script_asm": parsed.asm,
-                            "witness": [w.hex() for w in inp.witness],
-                            "script_type": parsed.script_type,
-                            "address": parsed.address,
-                            "prevout": None,
-                             "relative_timelock": {
-                                "enabled": (inp.sequence & (1 << 31)) == 0,
-                                "type": "time" if (inp.sequence & (1 << 22)) else "block",
-                                "value": inp.sequence & 0xffff
+                        if mode != "block":
+                            parsed = inp.classify()
+                            item = {
+                                "txid": inp.txid,
+                                "vout": inp.vout,
+                                "sequence": inp.sequence,
+                                "script_sig_hex": inp.script_sig.hex(),
+                                "script_asm": parsed.asm,
+                                "witness": [w.hex() for w in inp.witness],
+                                "script_type": parsed.script_type,
+                                "address": parsed.address,
+                                "prevout": None,
+                                 "relative_timelock": {
+                                    "enabled": (inp.sequence & (1 << 31)) == 0,
+                                    "type": "time" if (inp.sequence & (1 << 22)) else "block",
+                                    "value": inp.sequence & 0xffff
+                                }
                             }
-                        }
-                        if inp.prevout:
-                            item["prevout"] = {
-                                "value_sats": inp.prevout.value,
-                                "script_pubkey_hex": inp.prevout.script_pubkey.hex()
-                            }
-                        input_details.append(item)
+                            if inp.prevout:
+                                item["prevout"] = {
+                                    "value_sats": inp.prevout.value,
+                                    "script_pubkey_hex": inp.prevout.script_pubkey.hex()
+                                }
+                            input_details.append(item)
 
                     # output details
                     output_details = []
@@ -94,26 +93,28 @@ def main():
                     
                     for i, out in enumerate(tx.outputs):
                         total_out += out.value
-                        parsed = out.classify()
                         
-                        if parsed.script_type != "op_return" and out.value < 546:
-                            if "DUST_OUTPUT" not in warnings: warnings.append("DUST_OUTPUT")
-                        if parsed.script_type == "unknown":
-                            if "UNKNOWN_OUTPUT_SCRIPT" not in warnings: warnings.append("UNKNOWN_OUTPUT_SCRIPT")
+                        if mode != "block":
+                            parsed = out.classify()
                             
-                        o_item = {
-                            "n": i,
-                            "value_sats": out.value,
-                            "script_pubkey_hex": out.script_pubkey.hex(),
-                            "script_asm": parsed.asm,
-                            "script_type": parsed.script_type,
-                            "address": parsed.address
-                        }
-                        if parsed.op_return_data_hex:
-                             o_item["op_return_data_hex"] = parsed.op_return_data_hex
-                             o_item["op_return_data_utf8"] = parsed.op_return_data_utf8
-                             o_item["op_return_protocol"] = parsed.op_return_protocol
-                        output_details.append(o_item)
+                            if parsed.script_type != "op_return" and out.value < 546:
+                                if "DUST_OUTPUT" not in warnings: warnings.append("DUST_OUTPUT")
+                            if parsed.script_type == "unknown":
+                                if "UNKNOWN_OUTPUT_SCRIPT" not in warnings: warnings.append("UNKNOWN_OUTPUT_SCRIPT")
+                                
+                            o_item = {
+                                "n": i,
+                                "value_sats": out.value,
+                                "script_pubkey_hex": out.script_pubkey.hex(),
+                                "script_asm": parsed.asm,
+                                "script_type": parsed.script_type,
+                                "address": parsed.address
+                            }
+                            if parsed.op_return_data_hex:
+                                 o_item["op_return_data_hex"] = parsed.op_return_data_hex
+                                 o_item["op_return_data_utf8"] = parsed.op_return_data_utf8
+                                 o_item["op_return_protocol"] = parsed.op_return_protocol
+                            output_details.append(o_item)
                         
                     # fee
                     fee = 0
@@ -141,17 +142,23 @@ def main():
                     if tx.locktime > 0:
                         lt_type = "block_height" if tx.locktime < 500000000 else "unix_timestamp"
 
+                    tx_size = tx.size_bytes
+                    tx_vbytes = tx.vbytes
+                    tx_weight = tx.weight
+
                     # segwit savings
                     segwit_savings = None
                     if tx.is_segwit and not is_coinbase:
-                         weight_legacy = tx.size_bytes * 4
-                         savings = weight_legacy - tx.weight
+                         weight_legacy = tx_size * 4
+                         savings = weight_legacy - tx_weight
                          pct = (savings / weight_legacy) * 100
+                         
+                         nw_size = len(tx.serialize(include_witness=False))
                          segwit_savings = {
-                             "witness_bytes": tx.size_bytes - len(tx.serialize(include_witness=False)),
-                             "non_witness_bytes": len(tx.serialize(include_witness=False)),
-                             "total_bytes": tx.size_bytes,
-                             "weight_actual": tx.weight,
+                             "witness_bytes": tx_size - nw_size,
+                             "non_witness_bytes": nw_size,
+                             "total_bytes": tx_size,
+                             "weight_actual": tx_weight,
                              "weight_if_legacy": weight_legacy,
                              "savings_sats": int(savings / 4 * fee_rate) if fee_rate else 0,
                              "savings_pct": round(pct, 2)
@@ -161,9 +168,9 @@ def main():
                         "txid": tx.txid,
                         "wtxid": tx.wtxid,
                         "version": tx.version,
-                        "size_bytes": tx.size_bytes,
-                        "vbytes": tx.vbytes,
-                        "weight": tx.weight,
+                        "size_bytes": tx_size,
+                        "vbytes": tx_vbytes,
+                        "weight": tx_weight,
                         "total_input_sats": total_in,
                         "total_output_sats": total_out,
                         "fee_sats": fee,
@@ -171,11 +178,15 @@ def main():
                         "rbf_signaling": rbf,
                         "locktime_type": lt_type,
                         "locktime_value": tx.locktime,
-                        "vin": input_details,
-                        "vout": output_details,
-                        "warnings": [{"code": w, "message": w} for w in warnings],
                         "segwit_savings": segwit_savings
                     }
+                    if mode != "block":
+                        tx_obj["vin"] = input_details
+                        tx_obj["vout"] = output_details
+                        
+                    if len(warnings) > 0:
+                        tx_obj["warnings"] = [{"code": w, "message": w} for w in warnings]
+                    
                     tx_list.append(tx_obj)
                 
                 # coinbase extraction

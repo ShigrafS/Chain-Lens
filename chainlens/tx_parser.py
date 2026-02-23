@@ -40,28 +40,28 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
         if 0x01 <= op <= 0x4b: # direct push
             n = op
             data = stream.read(n)
-            ops.append(f"OP_PUSHBYTES_{n} {data.hex()}")
+            ops.append(("OP_PUSHBYTES", n, data))
             pushes.append(data)
         elif op == 0x4c: # OP_PUSHDATA1
             n = int.from_bytes(stream.read(1), 'little')
             if n < 76:
                  warnings.append("NON_MINIMAL_PUSH")
             data = stream.read(n)
-            ops.append(f"OP_PUSHDATA1 {data.hex()}")
+            ops.append(("OP_PUSHDATA1", n, data))
             pushes.append(data)
         elif op == 0x4d: # OP_PUSHDATA2
             n = int.from_bytes(stream.read(2), 'little')
             if n <= 0xff:
                  warnings.append("NON_MINIMAL_PUSH")
             data = stream.read(n)
-            ops.append(f"OP_PUSHDATA2 {data.hex()}")
+            ops.append(("OP_PUSHDATA2", n, data))
             pushes.append(data)
         elif op == 0x4e: # OP_PUSHDATA4
             n = int.from_bytes(stream.read(4), 'little')
             if n <= 0xffff:
                  warnings.append("NON_MINIMAL_PUSH")
             data = stream.read(n)
-            ops.append(f"OP_PUSHDATA4 {data.hex()}")
+            ops.append(("OP_PUSHDATA4", n, data))
             pushes.append(data)
         elif op == 0x00: # OP_0 is often treated as empty push
             ops.append("OP_0")
@@ -75,14 +75,20 @@ def parse_script(script_bytes: bytes, witness: List[bytes] = None, is_coinbase: 
         else:
             ops.append(OP_CODE_NAMES.get(op, f"OP_UNKNOWN_{op:02x}"))
 
-    asm = " ".join(ops)
-    
-    # 2. Classification
-    # we need a robust way to match patterns
-    # for now, simplistic matching based on standard templates
-    
-    # helper to get raw opcodes without data for matching
-    # actually, pattern matching usually looks at the bytecode structure
+    # defer formatting until needed
+    def build_asm():
+        asm_parts = []
+        for op in ops:
+            if isinstance(op, tuple):
+                if op[0].startswith("OP_PUSHBYTES"):
+                    asm_parts.append(f"OP_PUSHBYTES_{op[1]} {op[2].hex()}")
+                else: # OP_PUSHDATA1/2/4
+                    asm_parts.append(f"{op[0]} {op[2].hex()}")
+            else:
+                asm_parts.append(op)
+        return " ".join(asm_parts)
+
+    asm = build_asm()
     
     s = script_bytes
     l = len(s)
@@ -432,6 +438,7 @@ class Transaction:
             script_pubkey = read_bytes(stream, script_len)
             tx.outputs.append(TxOut(value, script_pubkey))
 
+        tx._witness_offset = stream.tell()
         # witnesses
         if has_witness:
             has_real_witness = False
@@ -472,6 +479,27 @@ class Transaction:
         # cache raw byte serialization O(1) representation
         stream.seek(start_pos)
         tx._serialized = stream.read(tx._raw_size)
+        
+        if not tx.is_segwit:
+            tx._serialized_no_witness = tx._serialized
+        else:
+            # build the non-witness bytes purely using stream slices to avoid dynamic variable iteration overheads
+            # version (4) + inputs_count_varint + inputs + outputs_count_varint + outputs + locktime (4)
+            # markers 00 01 begin at offset 4 inside the bytes representation
+            nw_bytes = bytearray()
+            nw_bytes.extend(tx._serialized[:4]) # version
+            
+            # fast forward past marker in the actual stream
+            stream.seek(start_pos + 6)
+            
+            # copy inputs and outputs directly using the lengths we parsed
+            body_start = start_pos + 6
+            # we need to skip the witness chunks. The witness data starts exactly after the last output
+            # how many bytes is inputs + outputs? We can track the offset right before witnesses
+            nw_bytes.extend(tx._serialized[6:(tx._witness_offset - start_pos)])
+            nw_bytes.extend(tx._serialized[-4:]) # locktime
+            tx._serialized_no_witness = bytes(nw_bytes)
+            
         stream.seek(end_pos) # reset stream for next tx
         
         tx.validate()
@@ -581,22 +609,27 @@ class Transaction:
         if not self.is_segwit:
             return None
         if not hasattr(self, '_cached_wtxid'):
-            raw = self.serialize(include_witness=True)
+            raw = getattr(self, '_serialized', None)
+            if not raw:
+                 raw = self.serialize(include_witness=True)
             self._cached_wtxid = double_sha256(raw)[::-1].hex()
         return self._cached_wtxid
 
     @property
     def size_bytes(self) -> int:
         if not hasattr(self, '_cached_size_bytes'):
-            self._cached_size_bytes = len(self.serialize(include_witness=True))
+            raw = getattr(self, '_raw_size', None)
+            if raw:
+                self._cached_size_bytes = raw
+            else:
+                self._cached_size_bytes = len(self.serialize(include_witness=True))
         return self._cached_size_bytes
 
     @property
     def weight(self) -> int:
         if not hasattr(self, '_cached_weight'):
-            base_size = len(self.serialize(include_witness=False))
-            total_size = len(self.serialize(include_witness=True))
-            self._cached_weight = (base_size * 3) + total_size
+            base_size = len(getattr(self, '_serialized_no_witness', self.serialize(include_witness=False)))
+            self._cached_weight = (base_size * 3) + self.size_bytes
         return self._cached_weight
 
     @property
