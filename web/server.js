@@ -12,11 +12,17 @@ const writeFilePromise = util.promisify(fs.writeFile);
 const unlinkPromise = util.promisify(fs.unlink);
 
 const app = express();
-const port = 3000;
+const port = process.env.PORT || 3000;
 
 // middleware
 app.use(cors());
 app.use(express.json({ limit: '2mb' })); // limit JSON body size
+
+// serve static client files (React built bundle)
+const clientBuildPath = path.join(__dirname, 'dist');
+if (fs.existsSync(clientBuildPath)) {
+    app.use(express.static(clientBuildPath));
+}
 
 // upload configuration
 const upload = multer({
@@ -261,6 +267,14 @@ app.post('/api/analyze-block', upload.fields([
         }
     })();
 });
+
+// serve index.html for unknown routes (for React Router if applicable)
+if (fs.existsSync(clientBuildPath)) {
+    app.get('*', (req, res) => {
+        res.sendFile(path.join(clientBuildPath, 'index.html'));
+    });
+}
+
 // global Error Handler to override Express's default HTML response
 app.use((err, req, res, next) => {
     console.error('Express Error:', err);

@@ -22,8 +22,8 @@ pip install -r requirements.txt
 
 # Install Node.js dependencies
 if [[ -f "web/package.json" ]]; then
-  echo "Installing web dependencies..."
-  (cd web && npm install)
+  echo "Installing and building web dependencies..."
+  (cd web && npm install && npm run build)
 fi
 
 echo "Setup complete"
