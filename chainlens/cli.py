@@ -229,6 +229,9 @@ def main():
                 with open(temp_fname, 'w') as f_out:
                     json.dump(out_json, f_out)
                 os.replace(temp_fname, fname)
+                
+                # Only process the first block from each file as requested
+                break
                     
             if hasattr(signal, 'SIGALRM'):
                 signal.alarm(0)
