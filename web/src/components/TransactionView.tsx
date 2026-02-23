@@ -93,12 +93,8 @@ const TransactionView: React.FC = () => {
             });
 
             const data = await response.json();
-            if (!data.ok) {
-                let errMsg = "Analysis failed";
-                if (data.error) {
-                    errMsg = typeof data.error === 'string' ? data.error : (data.error.message || data.error.code || errMsg);
-                }
-                throw new Error(errMsg);
+            if (data.ok === false) {
+                throw new Error(data.error?.message || data.error || "Analysis failed");
             }
 
             setResult(data);
